@@ -958,15 +958,6 @@ describe('team screen: invites sent, removing people', () => {
   });
 });
 
-describe('employee agreements and controllers', () => {
-  const seed = () => env.withSecurityRulesDisabled(async (ctx) => {
-    const f = ctx.firestore();
-    await setDoc(doc(f, `orgs/${ORG}/employeeAgreements/emp-setter-1`), { uid: 'setter', status: 'sent', token: 't'.repeat(24) });
-    await setDoc(doc(f, `orgs/${ORG}/controllers/AG-2611-0001`), { serial: 'AG-2611-0001', customerId: 'c1', installDate: '2026-11-05', status: 'active' });
-    await setDoc(doc(f, 'controllerSerials/AG-2611-0001'), { org: ORG });
-    await setDoc(doc(f, 'counters/controllerSerial'), { next: 1 });
-  });
-});
 
 describe('message wording on the timeline', () => {
   test('a text or email entry keeps what was sent; nothing else rides along', async () => {

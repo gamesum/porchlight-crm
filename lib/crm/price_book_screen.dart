@@ -71,7 +71,7 @@ class PriceBookScreen extends StatelessWidget {
                   onTap: (p) => team.runsCrm ? _edit(context, p) : null,
                   // The order here is the order in the line picker.
                   onReorder: team.runsCrm ? (a, b) => _reorder(context, list, a, b) : null,
-                  empty: 'No prices yet. Add your lighting per foot, controllers, power runs and fees.',
+                  empty: 'No prices yet. Add your services, materials, per-foot work and fees.',
                   cols: [
                     DeskCol('Item', flex: 3, sortBy: (p) => p.name.toLowerCase(), (p) => cellText(p.name, bold: true)),
                     DeskCol('Description', flex: 3, (p) => cellText(p.description, color: C.ink2)),
@@ -111,7 +111,7 @@ class PriceBookScreen extends StatelessWidget {
                 Expanded(
                   child: list.isEmpty
                       ? ListView(children: const [
-                          EmptyState('No prices yet.\nAdd your lighting per foot, controllers,\npower runs and fees.'),
+                          EmptyState('No prices yet.\nAdd your services, materials,\nper-foot work and fees.'),
                         ])
                       : ReorderableListView.builder(
                           buildDefaultDragHandles: false,

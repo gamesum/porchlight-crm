@@ -4,6 +4,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'addons_screen.dart';
+import '../password_check.dart';
 import '../account.dart';
 import '../crm/connections_screen.dart';
 import '../crm/email_screens.dart';
@@ -142,7 +143,8 @@ class AccountScreen extends StatelessWidget {
                 ]),
                 _section('Settings'),
                 _group([
-                  _tile(Icons.extension_outlined, 'Add-ons', 'Paid sections for your company',
+                  _tile(Icons.extension_outlined, 'Add-ons',
+                      'Paid sections for your company',
                       () => _push(context, const AddonsScreen())),
                   if (navPrefs.canCustomize)
                     _tile(Icons.view_week_outlined, 'Bottom tabs', 'Pick and order the tabs along the bottom of the app',
@@ -345,6 +347,16 @@ class _PasswordSheetState extends State<_PasswordSheet> {
       error = null;
     });
     final nav = Navigator.of(context);
+    final weak = await PasswordCheck.problem(next.text,
+        email: Auth.instance.user?.email ?? '', names: [team.profile.first, team.profile.last]);
+    if (!mounted) return;
+    if (weak != null) {
+      setState(() {
+        busy = false;
+        error = weak;
+      });
+      return;
+    }
     final err = await Auth.instance.changePassword(cur.text, next.text);
     if (!mounted) return;
     if (err == null) {
@@ -369,7 +381,7 @@ class _PasswordSheetState extends State<_PasswordSheet> {
             controller: next,
             obscureText: true,
             autofillHints: const [AutofillHints.newPassword],
-            decoration: const InputDecoration(hintText: 'At least 6 characters'),
+            decoration: const InputDecoration(hintText: 'At least ${PasswordCheck.minLength} characters'),
           ),
           const FieldLabel('New password again'),
           TextField(controller: again, obscureText: true, onSubmitted: (_) => busy ? null : _go()),

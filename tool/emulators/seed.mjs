@@ -8,6 +8,7 @@
 // SDK loads, so this script cannot reach the live project.
 import { createRequire } from 'node:module';
 import { deflateSync } from 'node:zlib';
+import { PASSWORD } from './password.mjs';
 
 process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080';
 process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099';
@@ -32,8 +33,6 @@ const db = admin.firestore();
 const auth = admin.auth();
 
 const ORG = 'demo-org';
-// Emulator-only sign-ins. These accounts exist nowhere else.
-export const PASSWORD = 'porch-test-2468';
 const PEOPLE = [
   { uid: 'boss', first: 'Morgan', last: 'Manager', role: 'manager', roles: ['installer'], level: null },
   { uid: 'lead', first: 'Austin', last: 'Lead', role: 'installer', roles: [], level: 'lead' },
@@ -104,6 +103,8 @@ async function seed() {
     if (p.level) await db.doc(P(`crewLevels/${p.uid}`)).set({ uid: p.uid, level: p.level, updatedBy: 'boss', updatedAt: Timestamp.now() });
   }
   await db.doc(`orgs/${ORG}`).set({ name: 'Example Lighting (test)', ownerUid: 'boss', joinCode: 'TEST', createdAt: Timestamp.now() });
+  // Every paid section is open for the test company (billing/plan, see lib/billing.dart).
+  await db.doc(P('billing/plan')).set({ all: true, hosted: true });
 
   const customers = [
     ['c1', 'Pat', 'Johnson', '1 Example St'], ['c2', 'Sam', 'Rivera', '22 Sample Ave'],
@@ -154,7 +155,7 @@ async function seed() {
   await extras();
   console.log('Seeded the emulators. Sign in as one of:');
   for (const p of PEOPLE) console.log(`  ${email(p).padEnd(28)} ${p.level ?? 'manager'}`);
-  console.log('The password is PASSWORD in tool/emulators/seed.mjs.');
+  console.log('The password is PASSWORD in tool/emulators/password.mjs.');
 }
 
 // Something waiting in the manager's Crew review: one time flag and one

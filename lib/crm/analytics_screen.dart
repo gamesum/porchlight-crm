@@ -525,7 +525,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   Widget _dollar(Analytics a) {
     if (a.revenue <= 0) return _card('Where each sales dollar goes', _empty('No sold jobs in this period.'));
     final parts = [
-      (_cMaterials, 'Materials (track, lights, controller)', a.materials + a.misc),
+      (_cMaterials, 'Materials', a.materials + a.misc),
       (_cLabor, 'Install labor', a.labor),
       (_cCommission, 'Sales commission', a.commission),
       (_cComp, "Workers' comp", a.workersComp),
@@ -908,9 +908,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       (
         'Materials',
         [
-          ('trackPerFt', 'Track, per ft', '\$'),
-          ('lightsPerFt', 'Lights, per ft', '\$'),
-          ('controllerCost', 'Controller, each', '\$'),
+          ('trackPerFt', 'Main material, per ft', '\$'),
+          ('lightsPerFt', 'Other material, per ft', '\$'),
+          ('controllerCost', 'Equipment, per job', '\$'),
           ('miscPerJob', 'Misc. materials, per job', '\$')
         ]
       ),

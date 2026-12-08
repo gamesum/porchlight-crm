@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../auth.dart';
 import '../legal.dart';
+import '../password_check.dart';
 import '../team.dart';
 import '../theme.dart';
 
@@ -63,8 +64,9 @@ class _SignInScreenState extends State<SignInScreen> {
         if (profile.first.isEmpty || profile.last.isEmpty) return 'Enter your first and last name.';
         if (!e.contains('@')) return 'Enter your email.';
         if (profile.phone.replaceAll(RegExp(r'[^0-9]'), '').length < 10) return 'Enter your mobile number.';
-        if (p.length < 6) return 'Use a password of at least 6 characters.';
         if (!agreed) return 'Tick the box to agree to the Terms and Privacy Policy.';
+        final weak = await PasswordCheck.problem(p, email: e, names: [profile.first, profile.last]);
+        if (weak != null) return weak;
         final err = await Auth.instance.createEmail(e, p);
         if (err != null) return err;
         // This screen is gone by now (the auth gate moved on), but the
@@ -207,7 +209,7 @@ class _SignInScreenState extends State<SignInScreen> {
           obscureText: true,
           textInputAction: TextInputAction.done,
           onSubmitted: (_) => busy ? null : _emailGo(),
-          decoration: InputDecoration(hintText: creating ? 'At least 6 characters' : 'Your password'),
+          decoration: InputDecoration(hintText: creating ? 'At least ${PasswordCheck.minLength} characters' : 'Your password'),
         ),
         if (creating)
           Padding(

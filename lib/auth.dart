@@ -208,7 +208,7 @@ class Auth {
   Future<String?> changePassword(String current, String next) => _guard(() async {
         final u = _fb.currentUser;
         if (u == null) throw FirebaseAuthException(code: 'no-current-user');
-        if (next.length < 6) throw FirebaseAuthException(code: 'weak-password');
+        if (next.length < 10) throw FirebaseAuthException(code: 'weak-password');
         await u.reauthenticateWithCredential(EmailAuthProvider.credential(email: u.email ?? '', password: current));
         await u.updatePassword(next);
       });
@@ -266,7 +266,7 @@ class Auth {
         'user-disabled' => 'That account has been turned off.',
         'user-not-found' || 'wrong-password' || 'invalid-credential' => 'Wrong email or password.',
         'email-already-in-use' => 'That email already has an account. Sign in instead.',
-        'weak-password' => 'Use at least 6 characters.',
+        'weak-password' => 'Use a longer, harder to guess password.',
         'operation-not-allowed' => 'That sign-in method is not enabled in Firebase.',
         'too-many-requests' => 'Too many tries. Wait a minute.',
         'invalid-phone-number' => 'That phone number does not look right.',

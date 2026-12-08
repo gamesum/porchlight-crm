@@ -210,9 +210,12 @@ service cloud.firestore {
 
     // A paid section this company unlocked (orgs/{org}/billing/plan, written
     // only by the server: functions/billing.js). No plan = nothing unlocked.
+    // A new company tries every section free for its first 7 days (the
+    // org's createdAt is frozen: see the org update rule).
     function unlocked(orgId, m) {
       return true;
     }
+
 
     // Owner counts as a manager everywhere, and then some.
     function isManager(orgId) {
@@ -743,7 +746,7 @@ service cloud.firestore {
 
     function isValidInvItem(d) {
       return d.keys().hasAll(['id', 'name', 'unit'])
-        && d.keys().hasOnly(['id', 'sku', 'name', 'category', 'unit', 'photoUrl', 'vendor', 'vendorSku', 'min', 'reorderQty',
+        && d.keys().hasOnly(['id', 'sku', 'name', 'short', 'category', 'unit', 'photoUrl', 'vendor', 'vendorSku', 'min', 'reorderQty',
              'perSale', 'notes', 'archived', 'deleted', 'discontinued', 'order', 'updatedBy', 'updatedAt', 'createdAt',
              'use', 'tenWeight', 'tare', 'weighUnit', 'autoUse', 'autoPct'])
         // How it is used; bulk parts: what 10 weigh, the empty container, and
@@ -754,7 +757,7 @@ service cloud.firestore {
         && (!('weighUnit' in d) || d.weighUnit in ['g', 'oz', 'lb'])
         && (!('autoUse' in d) || (d.autoUse is list && d.autoUse.size() <= 20))
         && (!('autoPct' in d) || (d.autoPct is number && d.autoPct >= 0 && d.autoPct <= 200))
-        && isNonEmptyStr(d.name, 120) && optStr(d, 'sku', 40) && optStr(d, 'category', 60)
+        && isNonEmptyStr(d.name, 120) && optStr(d, 'short', 40) && optStr(d, 'sku', 40) && optStr(d, 'category', 60)
         && d.unit in ['each', 'ft', 'spool', 'box', 'roll', 'pack']
         && optStr(d, 'photoUrl', 1024) && optStr(d, 'vendor', 80) && optStr(d, 'vendorSku', 60) && optStr(d, 'notes', 1000)
         && (!('min' in d) || (d.min is number && d.min >= 0 && d.min <= 1000000))

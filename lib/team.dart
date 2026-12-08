@@ -174,6 +174,8 @@ class Team extends ChangeNotifier {
 
   String? orgId;
   String? orgName;
+  /// When the company was made (frozen): starts its free trial (billing.dart).
+  DateTime? orgCreatedAt;
   String? joinCode;
   String? inviteMessage; // the org's saved invite text, null = the default
   String logoUrl = ''; // company logo (a Storage download URL), or empty
@@ -340,6 +342,7 @@ class Team extends ChangeNotifier {
     if (uid == null) {
       orgId = null;
       orgName = null;
+      orgCreatedAt = null;
       logoUrl = '';
       brandPrimary = brandSecondary = brandAccent = '';
       me = null;
@@ -393,6 +396,7 @@ class Team extends ChangeNotifier {
         refreshRoster(),
       ).wait;
       orgName = orgDoc.data()?['name'] as String?;
+      orgCreatedAt = (orgDoc.data()?['createdAt'] as Timestamp?)?.toDate();
       joinCode = orgDoc.data()?['joinCode'] as String?;
       inviteMessage = orgDoc.data()?['inviteMessage'] as String?;
       logoUrl = orgDoc.data()?['logoUrl'] as String? ?? '';

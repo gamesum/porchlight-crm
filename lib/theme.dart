@@ -10,6 +10,9 @@ class C {
   static const line = Color(0xFFE6E8EC);
   static const field = Color(0xFFF3F4F6);
   static const green = Color(0xFF7CC242);
+  /// Green text and icons on white (readable); [green2] its pale fill.
+  static const greenInk = Color(0xFF3F7D14);
+  static const green2 = Color(0xFFEAF6DF);
   static const red = Color(0xFFEF4444);
   static const label = Color(0xFF4A4F57);
 }

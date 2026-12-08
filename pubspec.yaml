@@ -1,7 +1,7 @@
 name: porchlight
 description: "Porchlight: a free, open-source CRM for service businesses."
 publish_to: 'none'
-version: 1.0.34+35
+version: 1.0.35+36
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -23,6 +23,7 @@ dependencies:
   cloud_firestore: ^6.10.0
   google_sign_in: ^7.2.0
   http: ^1.6.0
+  crypto: ^3.0.6
   firebase_messaging: ^16.7.0
   firebase_storage: ^13.6.0
   image_picker: ^1.2.3

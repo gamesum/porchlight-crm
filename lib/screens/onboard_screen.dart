@@ -26,14 +26,19 @@ class _OnboardScreenState extends State<OnboardScreen> {
   // has not filled it in yet. Email sign-ups already did, on the way in.
   late final _u = Auth.instance.user;
   late final _first = (_u?.displayName ?? '').trim().split(' ').first;
-  late final firstC = TextEditingController(text: team.profile.first.isNotEmpty ? team.profile.first : _first);
+  late final firstC = TextEditingController(
+      text: team.profile.first.isNotEmpty ? team.profile.first : _first);
   late final lastC = TextEditingController(
       text: team.profile.last.isNotEmpty
           ? team.profile.last
           : (_u?.displayName ?? '').trim().split(' ').skip(1).join(' '));
-  late final emailC = TextEditingController(text: team.profile.email.isNotEmpty ? team.profile.email : _u?.email ?? '');
-  late final phoneC =
-      TextEditingController(text: team.profile.phone.isNotEmpty ? team.profile.phone : _u?.phoneNumber ?? '');
+  late final emailC = TextEditingController(
+      text:
+          team.profile.email.isNotEmpty ? team.profile.email : _u?.email ?? '');
+  late final phoneC = TextEditingController(
+      text: team.profile.phone.isNotEmpty
+          ? team.profile.phone
+          : _u?.phoneNumber ?? '');
 
   @override
   void dispose() {
@@ -52,9 +57,11 @@ class _OnboardScreenState extends State<OnboardScreen> {
       email: emailC.text.trim(),
       phone: phoneC.text.trim(),
     );
-    if (p.first.isEmpty || p.last.isEmpty) return 'Enter your first and last name.';
+    if (p.first.isEmpty || p.last.isEmpty)
+      return 'Enter your first and last name.';
     if (!p.email.contains('@')) return 'Enter your email.';
-    if (p.phone.replaceAll(RegExp(r'[^0-9]'), '').length < 10) return 'Enter your mobile number.';
+    if (p.phone.replaceAll(RegExp(r'[^0-9]'), '').length < 10)
+      return 'Enter your mobile number.';
     return team.saveProfile(p);
   }
 
@@ -105,7 +112,8 @@ class _OnboardScreenState extends State<OnboardScreen> {
         try {
           if (!_sentVerify) await now.sendEmailVerification();
           _sentVerify = true;
-          msg = 'We sent a link to ${now.email}. Tap it, then tap Check for my invite again.';
+          msg =
+              'We sent a link to ${now.email}. Tap it, then tap Check for my invite again.';
         } catch (_) {
           msg = 'Could not send the email link. Try again in a minute.';
         }
@@ -130,51 +138,63 @@ class _OnboardScreenState extends State<OnboardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final who = Auth.instance.user?.email ?? Auth.instance.user?.phoneNumber ?? '';
+    final who =
+        Auth.instance.user?.email ?? Auth.instance.user?.phoneNumber ?? '';
     return Scaffold(
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(22, 26, 22, 26),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              const Text('One more step',
-                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 6),
-              Text('Signed in as $who',
-                  style: const TextStyle(fontSize: 15, color: C.ink2)),
-              if (!team.profile.complete) ..._contact(),
-              const SizedBox(height: 22),
-              Seg(
-                options: const ['Join a business', 'Start a business'],
-                selected: path.index,
-                onTap: (i) => setState(() {
-                  path = _Path.values[i];
-                  error = null;
-                }),
-              ),
-              const SizedBox(height: 20),
-              if (path == _Path.join) ..._join() else ..._start(),
-              if (error != null) ...[
-                const SizedBox(height: 14),
-                Text(error!,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: C.red, fontWeight: FontWeight.w600)),
-              ],
-              if (busy) const Padding(
-                padding: EdgeInsets.only(top: 22),
-                child: Center(
-                  child: SizedBox(
-                      width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4)),
-                ),
-              ),
-              const SizedBox(height: 26),
-              TextButton(
-                onPressed: busy ? null : Auth.instance.signOut,
-                child: const Text('Sign out',
-                    style: TextStyle(fontWeight: FontWeight.w600, color: C.ink2)),
-              ),
-            ]),
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(22, 26, 22, 26),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text('One more step',
+                        style: TextStyle(
+                            fontSize: 26, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 6),
+                    Text('Signed in as $who',
+                        style: const TextStyle(fontSize: 15, color: C.ink2)),
+                    if (!team.profile.complete) ..._contact(),
+                    const SizedBox(height: 22),
+                    Seg(
+                      options: const ['Join a business', 'Start a business'],
+                      selected: path.index,
+                      onTap: (i) => setState(() {
+                        path = _Path.values[i];
+                        error = null;
+                      }),
+                    ),
+                    const SizedBox(height: 20),
+                    if (path == _Path.join) ..._join() else ..._start(),
+                    if (error != null) ...[
+                      const SizedBox(height: 14),
+                      Text(error!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                              color: C.red, fontWeight: FontWeight.w600)),
+                    ],
+                    if (busy)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 22),
+                        child: Center(
+                          child: SizedBox(
+                              width: 22,
+                              height: 22,
+                              child:
+                                  CircularProgressIndicator(strokeWidth: 2.4)),
+                        ),
+                      ),
+                    const SizedBox(height: 26),
+                    TextButton(
+                      onPressed: busy ? null : Auth.instance.signOut,
+                      child: const Text('Sign out',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w600, color: C.ink2)),
+                    ),
+                  ]),
+            ),
           ),
         ),
       ),
@@ -248,7 +268,8 @@ class _OnboardScreenState extends State<OnboardScreen> {
           child: const Text(
             'You become the owner. Only you can assign managers, and your own '
             'access can never be removed.',
-            style: TextStyle(fontSize: 14, color: C.ink, fontWeight: FontWeight.w500),
+            style: TextStyle(
+                fontSize: 14, color: C.ink, fontWeight: FontWeight.w500),
           ),
         ),
         const FieldLabel('Company name'),
