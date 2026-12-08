@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API Guide · Porchlight</title>
+<meta name="robots" content="noindex">
+<style>
+  :root { color-scheme: light dark; --ink:#1F2733; --ink2:#4B5563; --bg:#fff; --line:#E6E8EC; --link:#0B5CFF; --code:#F3F4F6; }
+  @media (prefers-color-scheme: dark) { :root { --ink:#E8EAED; --ink2:#AAB2BD; --bg:#12161C; --line:#2A313B; --link:#8FB4FF; --code:#1C222B; } }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+  main { max-width:820px; margin:0 auto; padding:32px 16px 64px; }
+  h1 { font-size:1.9rem; line-height:1.2; margin:0 0 12px; }
+  h2 { font-size:1.3rem; margin:36px 0 8px; padding-top:16px; border-top:1px solid var(--line); }
+  h3 { font-size:1.05rem; margin:26px 0 6px; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  p, li, td { color:var(--ink2); }
+  strong { color:var(--ink); }
+  a { color:var(--link); }
+  li { margin:4px 0; }
+  code { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:.88em; background:var(--code); padding:1px 5px; border-radius:4px; color:var(--ink); }
+  pre { background:var(--code); padding:14px 16px; border-radius:10px; overflow-x:auto; font-size:.84rem; line-height:1.5; }
+  pre code { background:none; padding:0; }
+  table { border-collapse:collapse; width:100%; font-size:.92rem; display:block; overflow-x:auto; }
+  th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--ink); }
+  .m { display:inline-block; min-width:52px; font-weight:700; color:var(--ink); }
+</style>
+</head>
+<body><main>
+<h1>Porchlight API Guide</h1>
+<p>For people connecting a tool to a company's Porchlight CRM: Zapier, Make, or your own software. You can create, read and update customers, add notes, read quotes and invoices, add people to the mailing list, and get a webhook the moment something happens.</p>
+
+<h2>Getting started</h2>
+<ol>
+<li>In Porchlight, an owner, manager or marketing member opens <strong>Account → Connections</strong> (also in Business settings) and taps <strong>New key</strong>. The key starts with <code>pl_</code> and is shown once.</li>
+<li>Send it with every request:
+<pre><code>Authorization: Bearer pl_your_key_here</code></pre>
+(<code>X-API-Key: pl_...</code> also works.)</li>
+<li>All requests go to:
+<pre><code>https://your-project-id.web.app/api/v1</code></pre></li>
+<li>Check the key works:
+<pre><code>curl https://your-project-id.web.app/api/v1/me \
+  -H "Authorization: Bearer pl_your_key_here"</code></pre></li>
+</ol>
+<p>Bodies are JSON (<code>Content-Type: application/json</code>). Dates are ISO 8601 (<code>2026-10-09T18:30:00.000Z</code>). Money is in dollars. Errors come back as <code>{"error": "what went wrong"}</code> with a 4xx status: 400 bad input, 401 bad or revoked key, 404 not found, 405 wrong method.</p>
+<p>A key stops working when it is deleted, or when the person who created it leaves the company or loses owner, manager or marketing access.</p>
+
+<h2>Customers</h2>
+<p>A customer object:</p>
+<pre><code>{
+  "id": "afb-123",
+  "first": "Ada", "last": "Lovelace", "name": "Ada Lovelace",
+  "phone": "(801) 555-0000", "email": "ada@example.com",
+  "address": "1 Main St", "city": "Sandy, UT 84092",
+  "stage": "lead",            // lead | contacted | appointment | quoted | sold | installed | lost
+  "tags": ["API", "Meta ads"],
+  "source": "web", "notes": "...",
+  "emailOk": true, "smsOk": true,
+  "nextStep": "Call new lead", "followUpAt": "2026-10-09T18:30:00.000Z",
+  "apptAt": null, "lastContactAt": null,
+  "ownerName": "Sam Rivera",
+  "createdAt": "...", "updatedAt": "..."
+}</code></pre>
+
+<h3><span class="m">POST</span>/customers</h3>
+<p>Adds a new lead. It lands in the Lead stage, the team gets a push notification, and the company's automatic new-lead follow-up (texts and emails set in Automations) starts. If the email or phone matches someone already in Porchlight, nothing new is created: a note is added to that customer and they are flagged for a call back.</p>
+<table>
+<tr><th>Field</th><th>Notes</th></tr>
+<tr><td><code>externalId</code></td><td>Recommended. Your id for this lead (letters, numbers, <code>-</code>, <code>_</code>). Sending the same one twice never makes a duplicate, so retries are safe. The Porchlight id becomes <code>a</code> + this.</td></tr>
+<tr><td><code>first</code>, <code>last</code> or <code>name</code></td><td>At least a name, email or phone is required.</td></tr>
+<tr><td><code>email</code>, <code>phone</code></td><td>Phone is formatted for you.</td></tr>
+<tr><td><code>address</code> (or <code>street</code>), <code>city</code>, <code>state</code>, <code>zip</code></td><td></td></tr>
+<tr><td><code>message</code> (or <code>notes</code>), <code>interest</code></td><td>Saved in the customer's notes.</td></tr>
+<tr><td><code>source</code></td><td>Where it came from, e.g. <code>Meta lead form</code>. Shown in notes.</td></tr>
+<tr><td><code>tags</code></td><td>List of strings. <code>API</code> is always added.</td></tr>
+<tr><td><code>utmSource</code>, <code>utmCampaign</code>, <code>fbclid</code>, <code>fbc</code>, <code>fbp</code></td><td>Ad tracking, used to report sales back to Meta.</td></tr>
+<tr><td><code>smsConsent</code>, <code>consentText</code></td><td>Only send <code>smsConsent: true</code> if the person checked a box agreeing to texts. <code>consentText</code> (required with it) is the exact wording they agreed to; it is kept as the consent record. Without it, Porchlight never texts them.</td></tr>
+</table>
+<pre><code>curl -X POST https://your-project-id.web.app/api/v1/customers \
+  -H "Authorization: Bearer pl_your_key_here" -H "Content-Type: application/json" \
+  -d '{"externalId":"fb-123","first":"Ada","last":"Lovelace","email":"ada@example.com",
+       "phone":"801-555-0000","city":"Sandy","tags":["Meta ads"],"source":"Meta lead form"}'</code></pre>
+<p>Returns <code>201</code> with <code>{"id", "created": true, "customer": {...}}</code>, or <code>200</code> with <code>"existing": true</code> / <code>"duplicate": true</code>.</p>
+
+<h3><span class="m">GET</span>/customers</h3>
+<p>Newest-updated first. Filters (use one of the first three, plus any of the rest):</p>
+<table>
+<tr><td><code>stage</code></td><td>One stage, e.g. <code>?stage=quoted</code></td></tr>
+<tr><td><code>email</code></td><td>Exact email</td></tr>
+<tr><td><code>updatedSince</code></td><td>ISO date: only customers changed since then. Good for syncing.</td></tr>
+<tr><td><code>tag</code>, <code>phone</code></td><td>Exact tag (any case), or a phone number in any format</td></tr>
+<tr><td><code>limit</code>, <code>cursor</code></td><td>Page size (1 to 200, default 50). Pass the <code>nextCursor</code> you got back to get the next page.</td></tr>
+</table>
+<p>Returns <code>{"data": [customer, ...], "nextCursor": "50" | null}</code>.</p>
+
+<h3><span class="m">GET</span>/customers/{id}</h3>
+<p>One customer.</p>
+
+<h3><span class="m">PATCH</span>/customers/{id}</h3>
+<p>Change any of: <code>first</code>, <code>last</code>, <code>phone</code>, <code>email</code>, <code>address</code>, <code>city</code>, <code>notes</code>, <code>nextStep</code>, <code>followUpAt</code> (ISO date or <code>null</code>), <code>stage</code>, <code>tags</code> (replaces them all), <code>addTags</code>, <code>removeTags</code>, <code>emailOk</code>, and <code>smsOk: false</code> (texts can only be turned off here; turning them on needs the customer's own consent). A stage change is written to the customer's timeline and runs Porchlight's automations for that stage, such as the review request when a job is marked Installed.</p>
+<pre><code>curl -X PATCH https://your-project-id.web.app/api/v1/customers/afb-123 \
+  -H "Authorization: Bearer pl_your_key_here" -H "Content-Type: application/json" \
+  -d '{"stage":"appointment","addTags":["Hot"]}'</code></pre>
+<p>Returns the updated customer.</p>
+
+<h3><span class="m">POST</span>/customers/{id}/notes</h3>
+<p><code>{"text": "Called, left a voicemail"}</code> adds a note to the customer's timeline, signed with the key's name.</p>
+
+<h3><span class="m">GET</span>/customers/{id}/activity</h3>
+<p>The customer's timeline, newest first (up to 100): <code>{"data": [{"id", "kind", "text", "byName", "at"}]}</code>.</p>
+
+<h2>Quotes and invoices</h2>
+<p>Read only.</p>
+<h3><span class="m">GET</span>/quotes &nbsp; <span class="m">GET</span>/invoices</h3>
+<p>Filters: <code>customerId</code>, <code>status</code>, <code>limit</code>, <code>cursor</code>. Newest first.</p>
+<pre><code>// quote
+{ "id", "number", "customerId", "customerName", "status",   // draft | sent | approved | ...
+  "total",            // the approved option's total, or null before approval
+  "sentAt", "approvedAt", "createdAt", "link" }
+// invoice
+{ "id", "number", "customerId", "customerName", "status",   // draft | sent | paid | void
+  "total", "paid", "balance", "dueAt", "sentAt", "paidAt", "createdAt", "link" }</code></pre>
+<p><code>link</code> is the customer's own page for it: anyone with the link can view it (and pay, for an invoice), so treat it like the customer's information.</p>
+<h3><span class="m">GET</span>/quotes/{id} &nbsp; <span class="m">GET</span>/invoices/{id}</h3>
+
+<h2>Mailing list</h2>
+<h3><span class="m">POST</span>/subscribers</h3>
+<p><code>{"email": "pat@example.com", "source": "Spring giveaway", "code": "AG100"}</code> adds an email-only signup to the mailing list (not the pipeline). They get the company's welcome email. Only add people who asked to hear from the company. Signing up again re-subscribes them.</p>
+
+<h2>Webhooks</h2>
+<p>Add a webhook in <strong>Account → Connections</strong>: an <code>https://</code> address and the events to send. Porchlight POSTs JSON to it right away:</p>
+<pre><code>{
+  "id": "evt_5f1c...",
+  "event": "customer.stage_changed",
+  "createdAt": "2026-10-09T18:30:00.000Z",
+  "data": { "customer": { ... }, "from": "quoted", "to": "sold" }
+}</code></pre>
+<table>
+<tr><th>Event</th><th><code>data</code></th></tr>
+<tr><td><code>customer.created</code></td><td><code>customer</code>: any new customer or lead (website, API, or added by the team)</td></tr>
+<tr><td><code>customer.stage_changed</code></td><td><code>customer</code>, <code>from</code>, <code>to</code></td></tr>
+<tr><td><code>quote.approved</code></td><td><code>quote</code></td></tr>
+<tr><td><code>invoice.paid</code></td><td><code>invoice</code>, once it is paid in full</td></tr>
+<tr><td><code>subscriber.created</code></td><td><code>subscriber</code>: <code>id</code>, <code>email</code>, <code>source</code>, <code>code</code>, <code>status</code></td></tr>
+<tr><td><code>inventory.low</code></td><td><code>items</code>: each item that just dropped to its reorder point, with <code>id</code>, <code>name</code>, <code>sku</code>, <code>unit</code>, <code>vendor</code>, <code>left</code>, <code>reorderAt</code>, <code>reorderQty</code>. Sent once when it crosses the line, not on every later use.</td></tr>
+<tr><td><code>ping</code></td><td>Sent by the <strong>Send test</strong> button.</td></tr>
+</table>
+<p>Answer with any 2xx within 10 seconds. A timeout or 5xx is retried once; after that the failure shows on the webhook in Porchlight. Redirects are not followed.</p>
+<h3>Checking the signature (optional)</h3>
+<p>Each request has <code>X-Porchlight-Signature: t=&lt;unix seconds&gt;,v1=&lt;hex&gt;</code>. <code>v1</code> is the HMAC-SHA256 of <code>t + "." + the raw body</code>, keyed with the webhook's signing secret (copy it from the webhook in Porchlight). In Node:</p>
+<pre><code>const [, t, v1] = header.match(/t=(\d+),v1=([a-f0-9]+)/);
+const want = crypto.createHmac('sha256', secret).update(`${t}.${rawBody}`).digest('hex');
+const ok = crypto.timingSafeEqual(Buffer.from(v1), Buffer.from(want))
+  &amp;&amp; Math.abs(Date.now() / 1000 - t) &lt; 300;</code></pre>
+
+<h2>HighLevel (GoHighLevel)</h2>
+<p>HighLevel runs the pipeline and every message for its leads; Porchlight follows along. A workflow's <strong>Webhook</strong> action sends each contact in:</p>
+<ul>
+<li><strong>Method:</strong> POST</li>
+<li><strong>URL:</strong> <code>https://your-project-id.web.app/api/v1/highlevel?key=pl_your_key_here</code> (Porchlight shows this ready to copy when you make a key)</li>
+<li><strong>Headers:</strong> none</li>
+<li><strong>Custom Data:</strong> <code>first_name</code>, <code>last_name</code>, <code>email</code>, <code>phone</code> and anything else you collect (say <code>timeline</code>, saved to the customer's notes as "Timeline: ..."). Add <code>stage</code> to set their pipeline stage.</li>
+</ul>
+<p>What happens:</p>
+<ul>
+<li>A new contact becomes a Porchlight customer tagged <strong>HighLevel</strong>. The same contact again (by HighLevel contact id, else email or phone) is updated, never duplicated.</li>
+<li><code>stage</code> (or the opportunity's own stage or won/lost status, in a pipeline-stage workflow) moves the customer. Porchlight reads stage names by their words: "New Lead" → Lead, "Appointment Booked" → Appointment, "Estimate Sent" → Quoted, "Closed Won" → Sold, "Installed" → Installed, "Closed Lost" → Lost.</li>
+<li>HighLevel sends their lead follow-ups, appointment texts and marketing; Porchlight does not. Porchlight still sends everything about a sale: quotes, invoices, their automatic follow-ups and reminders, install notices, the cancellation notice, and anything a rep sends by hand.</li>
+</ul>
+<p>To keep the pipelines matched, add the same Webhook action to the workflow that runs when an opportunity changes stage in HighLevel.</p>
+<p>Calls and texts made in HighLevel only reach Porchlight when a workflow sends them. Add a workflow with a <strong>Call Status</strong> trigger and the same Webhook action and URL, and put "call" in the workflow's name (for example "Call made"). Do the same for texts with "text" in the name, and use a <strong>Customer Replied</strong> trigger named "Customer replied" for replies. Porchlight then marks the customer contacted, logs it on their timeline, and takes them off the "Call new lead" list. You can also add <code>&amp;activity=call</code>, <code>text</code> or <code>email</code> to the end of the URL instead of naming the workflow.</p>
+
+<h2>Zapier and Make</h2>
+<ul>
+<li><strong>Leads into Porchlight</strong> (e.g. from Facebook Lead Ads): add a <em>Webhooks by Zapier → POST</em> (or <em>Custom Request</em>) step to <code>https://your-project-id.web.app/api/v1/customers</code>, payload type JSON, with a header <code>Authorization</code> = <code>Bearer pl_...</code>. Map the form fields to <code>first</code>, <code>last</code>, <code>email</code>, <code>phone</code>, and the lead's id to <code>externalId</code>.</li>
+<li><strong>Porchlight events out</strong>: start a Zap with <em>Webhooks by Zapier → Catch Hook</em>, copy its address into a new webhook in Porchlight, tap <strong>Send test</strong>, then build the rest of the Zap from the sample.</li>
+<li>In Make, use the <em>HTTP → Make a request</em> module and the <em>Webhooks → Custom webhook</em> trigger the same way.</li>
+</ul>
+
+<h2>Good practice</h2>
+<ul>
+<li>One key per tool, named after it, so one can be deleted without breaking the others.</li>
+<li>Keep keys out of web pages, browser code and shared documents. Anyone with a key can read and change every customer.</li>
+<li>Customer details are private. Use them only for the company's own sales and follow-up, and honor <code>emailOk: false</code> and <code>smsOk: false</code>.</li>
+</ul>
+<p>Questions: <a href="mailto:support@example.com">support@example.com</a></p>
+</main></body>
+</html>

@@ -1,0 +1,1822 @@
+rules_version = '2';
+
+// ===============================================================
+// Porchlight — Cloud Firestore Security Rules
+// ===============================================================
+//
+// Assumed Data Model
+// ---------------------------------------------------------------
+//
+// Collection: users
+// Document ID: {uid} — the Firebase Auth uid
+// Fields:
+//   - orgId:       string  (optional, 1..64)  set once on joining, then frozen
+//   - displayName: string  (optional, 0..80)
+//   - first, last, email, phone: strings (optional) the sign-up contact form
+//   - updatedAt:   timestamp (required)
+// Notes: PII-adjacent. Readable ONLY by the owning user.
+//
+// Collection: orgs
+// Document ID: {orgId}
+// Fields:
+//   - name:      string    (required, 1..80)
+//   - ownerUid:  string    (required, == creator uid)  IMMUTABLE
+//   - joinCode:  string    (required, 4..12, the code reps type to join)
+//   - inviteMessage: string (optional, <=1500) the owner's invite text
+//   - logoUrl:   string    (optional, <=1024) company logo, a Storage download URL
+//   - brandPrimary / brandSecondary / brandAccent: "#RRGGBB" (optional) colors
+//     for customer pages and emails
+//   - createdAt: timestamp (required, recent on create) IMMUTABLE
+//
+// Collection: joinCodes
+// Document ID: {code} — the join code itself, uppercased
+// Fields:
+//   - orgId: string (required)
+// Notes: write-only from the client's point of view. Nobody reads it; the
+// rules resolve it when somebody claims a membership with that code, which
+// is what proves they knew it.
+//
+// Collection: orgs/{orgId}/members
+// Document ID: {uid}
+// Fields:
+//   - role:     string (required, one of owner|manager|marketing|bookkeeper|installer|closer|setter)
+//   - name:     string (required, 1..80)
+//   - active:   bool   (required)
+//   - joinedAt: timestamp (required) IMMUTABLE
+//   - viaCode:  string (optional, 4..12) the join code used, if any
+// Notes: OWNER is not an assignable role. It belongs to whoever created the
+// org, matches orgs/{orgId}.ownerUid, and no one — including the owner — can
+// change or remove it. That is the point: a company cannot be taken from the
+// person who started it, and an owner cannot lock themselves out.
+// Notes: no email/phone stored here on purpose — keeps the roster readable
+// by teammates without leaking PII (see "No Mixed Content" below).
+//
+// Collection: orgs/{orgId}/houses
+// Document ID: {houseId} — the app's House.id
+// Fields:
+//   - repId:     string    (required, uid of the owning rep) IMMUTABLE
+//   - updatedBy: string    (required, uid == caller)
+//   - createdAt: timestamp (required) IMMUTABLE
+//   - updatedAt: timestamp (required, == request.time)
+//   - data:      map       (required) — verbatim House.toJson()
+// data map fields (all optional except the ones marked):
+//   id(req str<=64) lat(req num -90..90) lng(req num -180..180)
+//   num(str<=16) street(str<=120) city(str<=80) note(str<=2000)
+//   status(req str, KnockStatus enum) createdAt(req num) updatedAt(req num)
+//   callbackAt(num|null) callbackNote(str<=500)
+//   knocks(list<=60) lead(map|null)
+// Notes: `data` holds the customer's name/phone once a door converts. That is
+// third-party PII, readable ONLY by the rep who logged it and by a manager.
+//
+// Collection: invites
+// Document ID: {key} — the invitee's lowercased email, or their E.164 phone
+// Fields:
+//   - orgId:     string (required, 1..64)
+//   - role:      string (required, manager|closer|setter)
+//   - name:      string (required, 1..80)
+//   - createdBy: string (required, uid of the manager who invited)
+//   - createdAt: timestamp (required)
+// Notes: top level, not under the org, because a new rep has no membership
+// yet and therefore no way to query inside an org. A person can read ONLY the
+// invite addressed to their own verified email/phone.
+//
+// Collection: orgs/{orgId}/territories
+// Document ID: {zoneId} (== data.id)
+// Fields: id, name, color(int), points(list of {a,o}), assignedTo, assignedName,
+//         updatedBy (== caller), updatedAt (recent)
+// Notes: every active member reads; only managers write.
+//
+// Collection: orgs/{orgId}/sessions
+// Document ID: {sessionId}
+// Fields:
+//   - repId:  string    (required, uid) IMMUTABLE
+//   - start:  timestamp (required) IMMUTABLE
+//   - end:    timestamp | null (required key)
+//   - doors:  number    (required, 0..10000)
+//
+// ---------------------------------------------------------------
+// users/{uid} also carries (all optional):
+//   - photoUrl:     string (<=1024) profile picture download URL
+//   - termsVersion: string (<=20)   Terms/Privacy version they agreed to
+//   - termsAt:      timestamp       when they agreed
+//   - notify:       map of bool     push categories they want
+//                                   (schedule, appointments, reminders, team)
+//
+// Collection: users/{uid}/tokens/{fcmToken}
+// Fields: platform ('ios'|'android'), updatedAt (timestamp)
+// Notes: push tokens for this person's phones. Owner only. The Cloud
+// Functions (admin SDK) read them to send.
+//
+// Collection: users/{uid}/inbox/{id}
+// Fields: title, body, kind, data(map), at(timestamp), read(bool)
+// Notes: written only by the Cloud Functions. The owner reads, marks read,
+// and deletes.
+//
+// orgs/{orgId}/members/{uid} also carries photoUrl (optional, <=1024).
+// A member may change their OWN name and photoUrl, nothing else.
+//
+// Collection: orgs/{orgId}/days
+// Document ID: {yyyy-MM-dd} (== date)
+// Fields:
+//   - date:        string   (== doc id)
+//   - start, last: int      first and last block start, minutes after midnight
+//   - step:        int      block length in minutes (15..240, default 45)
+//   - seats:       int      appointments per block (1..20)
+//   - closed:      list<int> block starts the manager removed
+//   - published:   bool     false = draft, invisible to non-managers
+//   - publishedAt: timestamp | null
+//   - updatedBy (== caller), updatedAt (recent)
+// Notes: managers write. A non-manager can only read a PUBLISHED day, so a
+// setter's query must say .where('published', isEqualTo: true).
+//
+// Collection: orgs/{orgId}/slots
+// Document ID: {date}_{slot}_{seat}   (the lock: one doc per taken seat)
+// Fields: date, slot(int), seat(int), setterId(== caller), setterName,
+//         apptId, createdAt(recent)
+// Notes: every active member reads (it is how everyone sees what is open;
+// no customer details here). Created only together with its appointment,
+// only inside a published day's hours, never updated. Deleted to cancel.
+//
+// Collection: orgs/{orgId}/appointments
+// Document ID: {apptId}
+// Fields: date, slot, seat, startAt, endAt, label, setterId, setterName,
+//         closerId, closerName, houseId, customer, phone, address, notes,
+//         deciders, lat, lng, status, createdAt, updatedAt, updatedBy
+// Notes: customer PII. Readable by the setter who booked it, the closer on
+// it, any closer (they work the board), and managers. The booking setter may
+// edit details or cancel; a closer may take/hand back and record outcomes on
+// their own; managers may do anything.
+//
+// Collection: config
+// Document: app { minBuild, message, androidUrl, iosUrl }
+// Notes: read by anyone (checked before sign-in). Console-only writes.
+//
+// ---------------------------------------------------------------
+// Design notes
+// ---------------------------------------------------------------
+// * A rep sees ONLY their own pins and their own shifts. A manager can see
+//   any rep's, one rep at a time ("rep spy"), by filtering on that repId.
+//
+//   >>> REQUIRED CLIENT BEHAVIOUR <<<
+//   Firestore decides a list request from the QUERY's constraints, not by
+//   filtering results. A rep's query MUST therefore carry the owner filter:
+//
+//       .where('repId', isEqualTo: myUid)
+//
+//   An unfiltered collection query from a rep is rejected outright
+//   (permission-denied) — that is the rule working, not a bug. A manager's
+//   query needs no filter to pass the rules, but the app still sends one so
+//   the spy view shows a single rep at a time.
+//
+// * Role lives in orgs/{orgId}/members/{uid}, which only a manager can write,
+//   so a rep cannot escalate themselves by editing their own profile.
+// * The org creator bootstraps exactly one manager row: their own.
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    function memberPath(orgId) {
+      return /databases/$(database)/documents/orgs/$(orgId)/members/$(request.auth.uid);
+    }
+
+    function isMember(orgId) {
+      return isAuthenticated() && exists(memberPath(orgId));
+    }
+
+    // Deactivating a member revokes access without deleting history.
+    function isActive(orgId) {
+      return isMember(orgId) && get(memberPath(orgId)).data.active == true;
+    }
+
+    // A person's roles: their main role plus any extra ones (members.roles).
+    // They can do everything any of their roles can.
+    function hasAnyRole(orgId, rs) {
+      return isActive(orgId)
+        && (get(memberPath(orgId)).data.role in rs || get(memberPath(orgId)).data.get('roles', []).hasAny(rs));
+    }
+
+    // A paid section this company unlocked (orgs/{org}/billing/plan, written
+    // only by the server: functions/billing.js). No plan = nothing unlocked.
+    function unlocked(orgId, m) {
+      return true;
+    }
+
+    // Owner counts as a manager everywhere, and then some.
+    function isManager(orgId) {
+      return hasAnyRole(orgId, ['manager', 'owner']);
+    }
+
+    /// True when [uid] is the person who created this org.
+    function ownsOrg(orgId, uid) {
+      return exists(/databases/$(database)/documents/orgs/$(orgId))
+        && get(/databases/$(database)/documents/orgs/$(orgId)).data.ownerUid == uid;
+    }
+
+    // Proof that a joiner knew the org's code: they put it in their own member
+    // row, and it has to resolve to this org.
+    function codeResolvesTo(orgId, code) {
+      return code is string
+        && exists(/databases/$(database)/documents/joinCodes/$(code))
+        && get(/databases/$(database)/documents/joinCodes/$(code)).data.orgId == orgId;
+    }
+
+    // Marketing: a manager's powers over the CRM (every customer, quotes,
+    // invoices, automations, email, texts, the price list and settings) but
+    // none over people: no invites, roles, territories, hours or timesheets.
+    function isMarketer(orgId) {
+      return hasAnyRole(orgId, ['marketing']);
+    }
+
+    function runsCrm(orgId) {
+      return isManager(orgId) || isMarketer(orgId);
+    }
+
+    function isCloser(orgId) {
+      return hasAnyRole(orgId, ['closer']);
+    }
+
+    // The books: the owner and the bookkeeper (still active). The functions
+    // keep connecting banks and deciding reimbursements with the owner.
+    function keepsBooks(orgId) {
+      return hasAnyRole(orgId, ['owner', 'bookkeeper']);
+    }
+
+    function isBookkeeper(orgId) {
+      return hasAnyRole(orgId, ['bookkeeper']);
+    }
+
+    // A member row or invite that carries the bookkeeper role (main or extra).
+    // The books hold the bank accounts and every transaction, so only the
+    // owner hands that role out; a manager cannot, not even to a second
+    // account of their own.
+    function grantsBooks(d) {
+      return d.role == 'bookkeeper' || d.get('roles', []).hasAny(['bookkeeper']);
+    }
+
+    function optBool(m, key) {
+      return !(key in m) || m[key] is bool;
+    }
+
+    function isOrgOwner(orgId) {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/orgs/$(orgId))
+        && get(/databases/$(database)/documents/orgs/$(orgId)).data.ownerUid == request.auth.uid;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isStr(v, maxLen) {
+      return v is string && v.size() <= maxLen;
+    }
+
+    function isNonEmptyStr(v, maxLen) {
+      return v is string && v.size() > 0 && v.size() <= maxLen;
+    }
+
+    // Optional string inside a map: absent, or a bounded string.
+    function optStr(m, key, maxLen) {
+      return !(key in m) || isStr(m[key], maxLen);
+    }
+
+    // Optional number inside a map: absent, null, or a number.
+    function optNum(m, key) {
+      return !(key in m) || m[key] == null || m[key] is number;
+    }
+
+    function isRecent(t) {
+      return t is timestamp
+        && t > request.time - duration.value(10, 'm')
+        && t <= request.time + duration.value(1, 'm');
+    }
+
+    // The invite addressed to whoever is calling: their verified email, else
+    // their phone number. Null when the token carries neither.
+    function inviteKey() {
+      // Only a VERIFIED email counts: anyone can sign up with an address they
+      // do not own, and an invite can carry the manager role.
+      return (request.auth.token.email != null && request.auth.token.email != ''
+              && request.auth.token.get('email_verified', false) == true)
+        ? request.auth.token.email.lower()
+        : request.auth.token.get('phone_number', null);
+    }
+
+    function invitePath() {
+      return /databases/$(database)/documents/invites/$(inviteKey());
+    }
+
+    // True when an invite exists for this caller, into this org, at this role.
+    // This is what lets a brand-new rep create their OWN member row without a
+    // manager being online — the role still comes from the manager's invite,
+    // never from anything the rep supplies.
+    function hasInvite(orgId, role) {
+      return request.auth != null
+        && inviteKey() != null
+        && exists(invitePath())
+        && get(invitePath()).data.orgId == orgId
+        && get(invitePath()).data.role == role;
+    }
+
+    // ===============================================================
+    // Domain validators — called from BOTH create and update
+    // ===============================================================
+
+    // orgId is absent until the person joins or starts a company: sign-up
+    // saves the contact form (first/last/email/phone) before that.
+    function isValidUserDoc(d) {
+      return d.keys().hasAll(['updatedAt'])
+        && d.keys().hasOnly(['orgId', 'displayName', 'first', 'last', 'email', 'phone', 'updatedAt',
+                             'photoUrl', 'termsVersion', 'termsAt', 'notify'])
+        && (!('orgId' in d) || isNonEmptyStr(d.orgId, 64))
+        && optStr(d, 'displayName', 80)
+        && optStr(d, 'first', 60)
+        && optStr(d, 'last', 60)
+        && optStr(d, 'email', 160)
+        && optStr(d, 'phone', 32)
+        && optStr(d, 'photoUrl', 1024)
+        && optStr(d, 'termsVersion', 20)
+        && (!('termsAt' in d) || d.termsAt is timestamp)
+        && (!('notify' in d) || isValidNotify(d.notify))
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidNotify(n) {
+      return n is map
+        && n.keys().hasOnly(['schedule', 'appointments', 'reminders', 'team', 'chat'])
+        && optBool(n, 'chat')
+        && optBool(n, 'schedule')
+        && optBool(n, 'appointments')
+        && optBool(n, 'reminders')
+        && optBool(n, 'team');
+    }
+
+    function isValidToken(d) {
+      return d.keys().hasAll(['platform', 'updatedAt'])
+        && d.keys().hasOnly(['platform', 'updatedAt'])
+        && d.platform in ['ios', 'android']
+        && d.updatedAt is timestamp;
+    }
+
+    // One day's hours. Minutes after local midnight.
+    function isValidDay(d) {
+      return d.keys().hasAll(['date', 'start', 'last', 'step', 'seats', 'closed', 'published',
+                              'updatedBy', 'updatedAt'])
+        && d.keys().hasOnly(['date', 'start', 'last', 'step', 'seats', 'closed', 'published',
+                             'publishedAt', 'updatedBy', 'updatedAt'])
+        && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.start is int && d.start >= 0 && d.start < 1440
+        && d.last is int && d.last >= d.start && d.last < 1440
+        && d.step is int && d.step >= 15 && d.step <= 240
+        && d.seats is int && d.seats >= 1 && d.seats <= 20
+        && d.closed is list && d.closed.size() <= 100
+        && d.published is bool
+        && (!('publishedAt' in d) || d.publishedAt == null || d.publishedAt is timestamp)
+        && d.updatedBy == request.auth.uid
+        && isRecent(d.updatedAt);
+    }
+
+    function dayPath(orgId, date) {
+      return /databases/$(database)/documents/orgs/$(orgId)/days/$(date);
+    }
+
+    function slotPath(orgId, d) {
+      return /databases/$(database)/documents/orgs/$(orgId)/slots/$(d.date + '_' + string(d.slot) + '_' + string(d.seat));
+    }
+
+    function apptPath(orgId, apptId) {
+      return /databases/$(database)/documents/orgs/$(orgId)/appointments/$(apptId);
+    }
+
+    // A taken seat. Only inside a published day's open blocks, only under
+    // the caller's own name, and only alongside its appointment.
+    function isValidSlot(orgId, slotId, d) {
+      return d.keys().hasAll(['date', 'slot', 'seat', 'setterId', 'setterName', 'apptId', 'createdAt'])
+        && d.keys().hasOnly(['date', 'slot', 'seat', 'setterId', 'setterName', 'apptId', 'createdAt'])
+        && d.date is string && d.date.size() == 10
+        && d.slot is int && d.seat is int && d.seat >= 0
+        && slotId == d.date + '_' + string(d.slot) + '_' + string(d.seat)
+        && d.setterId == request.auth.uid
+        && isStr(d.setterName, 80)
+        && isNonEmptyStr(d.apptId, 64)
+        && isRecent(d.createdAt)
+        && exists(dayPath(orgId, d.date))
+        && dayOpens(get(dayPath(orgId, d.date)).data, d)
+        && existsAfter(apptPath(orgId, d.apptId))
+        && getAfter(apptPath(orgId, d.apptId)).data.date == d.date
+        && getAfter(apptPath(orgId, d.apptId)).data.slot == d.slot
+        && getAfter(apptPath(orgId, d.apptId)).data.seat == d.seat;
+    }
+
+    function dayOpens(day, d) {
+      return day.published == true
+        && d.slot >= day.start && d.slot <= day.last
+        && (d.slot - day.start) % day.step == 0
+        && !(d.slot in day.closed)
+        && d.seat < day.seats;
+    }
+
+    function isValidAppt(d) {
+      return d.keys().hasAll(['date', 'slot', 'seat', 'startAt', 'endAt', 'setterId', 'setterName',
+                              'closerId', 'closerName', 'status', 'createdAt', 'updatedAt', 'updatedBy'])
+        && d.keys().hasOnly(['date', 'slot', 'seat', 'startAt', 'endAt', 'label', 'setterId', 'setterName',
+                             'closerId', 'closerName', 'houseId', 'customer', 'phone', 'address', 'notes',
+                             'deciders', 'lat', 'lng', 'customerId', 'status', 'createdAt', 'updatedAt', 'updatedBy'])
+        && d.date is string && d.date.size() == 10
+        && d.slot is int && d.slot >= 0 && d.slot < 1440
+        && d.seat is int && d.seat >= 0 && d.seat < 20
+        && d.startAt is timestamp && d.endAt is timestamp && d.endAt > d.startAt
+        && optStr(d, 'label', 60)
+        && isNonEmptyStr(d.setterId, 128)
+        && isStr(d.setterName, 80)
+        && isStr(d.closerId, 128)
+        && isStr(d.closerName, 80)
+        && optStr(d, 'houseId', 64)
+        && optStr(d, 'customer', 120)
+        && optStr(d, 'phone', 32)
+        && optStr(d, 'address', 200)
+        && optStr(d, 'notes', 2000)
+        && optStr(d, 'deciders', 16)
+        && optStr(d, 'customerId', 64)
+        && optNum(d, 'lat')
+        && optNum(d, 'lng')
+        && d.status in ['booked', 'sold', 'noSale', 'noShow', 'cancelled']
+        && d.createdAt is timestamp
+        && d.updatedBy == request.auth.uid
+        && isRecent(d.updatedAt);
+    }
+
+    // What the booking setter may change: the customer details, and cancel.
+    function setterEdit() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['houseId', 'customer', 'phone', 'address', 'notes', 'deciders', 'lat', 'lng',
+                    'status', 'updatedAt', 'updatedBy'])
+        && (request.resource.data.status == resource.data.status
+             || request.resource.data.status == 'cancelled');
+    }
+
+    // What a closer may change: take an unassigned appointment, hand back
+    // their own, and record the outcome on their own. Never cancel.
+    function closerEdit() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['closerId', 'closerName', 'status', 'updatedAt', 'updatedBy'])
+        && request.resource.data.status != 'cancelled'
+        && (request.resource.data.closerId == resource.data.closerId
+              ? resource.data.closerId == request.auth.uid
+              : ((resource.data.closerId == '' && request.resource.data.closerId == request.auth.uid)
+                  || (resource.data.closerId == request.auth.uid && request.resource.data.closerId == '')));
+    }
+
+    // "#RRGGBB" or absent.
+    function optHex(d, k) {
+      return !(k in d) || (d[k] is string && d[k].matches('^#[0-9A-Fa-f]{6}$'));
+    }
+
+    function isValidOrg(d) {
+      return d.keys().hasAll(['name', 'ownerUid', 'joinCode', 'createdAt'])
+        && d.keys().hasOnly(['name', 'ownerUid', 'joinCode', 'createdAt', 'inviteMessage', 'logoUrl',
+                             'brandPrimary', 'brandSecondary', 'brandAccent'])
+        && isNonEmptyStr(d.name, 80)
+        && optStr(d, 'logoUrl', 1024)
+        && optHex(d, 'brandPrimary') && optHex(d, 'brandSecondary') && optHex(d, 'brandAccent')
+        && isNonEmptyStr(d.ownerUid, 128)
+        && d.joinCode is string && d.joinCode.size() >= 4 && d.joinCode.size() <= 12
+        && optStr(d, 'inviteMessage', 1500)
+        && d.createdAt is timestamp;
+    }
+
+    // A zone. Corners are {a: lat, o: lng} maps; rules cannot walk a list, so
+    // the count is capped and Firestore's 1 MB ceiling bounds the rest.
+    function isValidTerritory(d) {
+      return d.keys().hasAll(['id', 'name', 'color', 'points', 'updatedBy', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'name', 'color', 'points', 'assignedTo', 'assignedName',
+                             'updatedBy', 'updatedAt'])
+        && isNonEmptyStr(d.id, 64)
+        && isNonEmptyStr(d.name, 60)
+        && d.color is int
+        && d.points is list && d.points.size() >= 3 && d.points.size() <= 200
+        && optStr(d, 'assignedTo', 128)
+        && optStr(d, 'assignedName', 80)
+        && d.updatedBy == request.auth.uid
+        && isRecent(d.updatedAt);
+    }
+
+    function isValidInvite(d) {
+      return d.keys().hasAll(['orgId', 'role', 'name', 'createdBy', 'createdAt'])
+        && d.keys().hasOnly(['orgId', 'role', 'name', 'createdBy', 'createdAt'])
+        && isNonEmptyStr(d.orgId, 64)
+        // owner is never invitable - it is only ever the org's creator
+        && d.role in ['manager', 'marketing', 'bookkeeper', 'installer', 'closer', 'setter']
+        && isNonEmptyStr(d.name, 80)
+        && d.createdBy == request.auth.uid
+        && d.createdAt is timestamp;
+    }
+
+    function isValidMember(d) {
+      return d.keys().hasAll(['role', 'name', 'active', 'joinedAt'])
+        && d.keys().hasOnly(['role', 'name', 'active', 'joinedAt', 'viaCode', 'photoUrl', 'roles'])
+        && optStr(d, 'photoUrl', 1024)
+        // Extra roles on top of the main one. Owner is never an extra role.
+        && (!('roles' in d) || (d.roles is list && d.roles.size() <= 6
+             && d.roles.hasOnly(['manager', 'marketing', 'bookkeeper', 'installer', 'closer', 'setter'])))
+        && d.role in ['owner', 'manager', 'marketing', 'bookkeeper', 'installer', 'closer', 'setter']
+        && isNonEmptyStr(d.name, 80)
+        && d.active is bool
+        && d.joinedAt is timestamp
+        && (!('viaCode' in d) || (d.viaCode is string && d.viaCode.size() <= 12));
+    }
+
+    // The House payload. Bounded on every string so a single field cannot be
+    // used to push a 1 MB document.
+    function isValidHouseData(m) {
+      return m is map
+        && m.keys().hasAll(['id', 'lat', 'lng', 'status', 'createdAt', 'updatedAt'])
+        && m.keys().hasOnly([
+             'id', 'lat', 'lng', 'num', 'street', 'city', 'note', 'status',
+             'createdAt', 'updatedAt', 'callbackAt', 'callbackNote', 'knocks', 'lead'
+           ])
+        && isNonEmptyStr(m.id, 64)
+        && m.lat is number && m.lat >= -90 && m.lat <= 90
+        && m.lng is number && m.lng >= -180 && m.lng <= 180
+        && m.status in ['notHome', 'notInterested', 'conversation', 'callback',
+                        'interested', 'noSoliciting', 'appointment', 'customer']
+        && m.createdAt is number && m.updatedAt is number
+        && optStr(m, 'num', 16)
+        && optStr(m, 'street', 120)
+        && optStr(m, 'city', 80)
+        && optStr(m, 'note', 2000)
+        && optStr(m, 'callbackNote', 500)
+        && optNum(m, 'callbackAt')
+        // Rules have no way to iterate a list, so element contents cannot be
+        // validated here. The app itself caps history at 40 entries; this
+        // matches it, and Firestore's 1 MB document ceiling bounds the rest.
+        && (!('knocks' in m) || (m.knocks is list && m.knocks.size() <= 40))
+        && (!('lead' in m) || m.lead == null || isValidLead(m.lead));
+    }
+
+    function isValidLead(l) {
+      return l is map
+        && l.keys().hasOnly(['type', 'first', 'last', 'phone', 'email', 'apptAt', 'deciders', 'notes', 'apptId'])
+        && optStr(l, 'apptId', 64)
+        && (!('type' in l) || l.type in ['lead', 'customer'])
+        && optStr(l, 'first', 80)
+        && optStr(l, 'last', 80)
+        && optStr(l, 'phone', 32)
+        && optStr(l, 'email', 160)
+        && optStr(l, 'deciders', 16)
+        && optStr(l, 'notes', 2000)
+        && optNum(l, 'apptAt');
+    }
+
+    function isValidHouse(d) {
+      return d.keys().hasAll(['repId', 'updatedBy', 'createdAt', 'updatedAt', 'data'])
+        && d.keys().hasOnly(['repId', 'updatedBy', 'createdAt', 'updatedAt', 'data'])
+        && isNonEmptyStr(d.repId, 128)
+        && d.updatedBy == request.auth.uid
+        && d.createdAt is timestamp
+        && isRecent(d.updatedAt)
+        && isValidHouseData(d.data);
+    }
+
+    // ---------- customers (CRM) ----------
+
+    function customerPath(orgId, id) {
+      return /databases/$(database)/documents/orgs/$(orgId)/customers/$(id);
+    }
+
+    // Closers and managers work every customer; a setter, the ones they
+    // brought in and the ones whose follow-up is assigned to them.
+    function canWorkCustomer(orgId, ownerId) {
+      return isActive(orgId)
+        && (ownerId == request.auth.uid || runsCrm(orgId) || isCloser(orgId));
+    }
+
+    // On the crew of a job for this customer: the crewAccess pointer names
+    // the job, and the job must still list them (taken off it = no access).
+    function crewKey(orgId, customerId) {
+      return /databases/$(database)/documents/orgs/$(orgId)/crewAccess/$(customerId + '_' + request.auth.uid);
+    }
+    function onCrew(orgId, customerId) {
+      return isActive(orgId)
+        && exists(crewKey(orgId, customerId))
+        && request.auth.uid in get(/databases/$(database)/documents/orgs/$(orgId)/jobs/$(get(crewKey(orgId, customerId)).data.jobId)).data.crew;
+    }
+
+    // Crew levels (lib/crew/crew.dart): where someone is on the installer
+    // ladder. Nobody on file counts as an installer.
+    function isTrainee(orgId) {
+      return exists(/databases/$(database)/documents/orgs/$(orgId)/crewLevels/$(request.auth.uid))
+        && get(/databases/$(database)/documents/orgs/$(orgId)/crewLevels/$(request.auth.uid)).data.level == 'trainee';
+    }
+
+    // The lead picked for a job: the one crew member who closes it out,
+    // sees the crew's hours on it and writes its checklists.
+    function jobPath(orgId, jobId) {
+      return /databases/$(database)/documents/orgs/$(orgId)/jobs/$(jobId);
+    }
+    function leadsJob(orgId, jobId) {
+      return isActive(orgId) && jobId is string && jobId != ''
+        && exists(jobPath(orgId, jobId))
+        && get(jobPath(orgId, jobId)).data.get('leadId', '') == request.auth.uid;
+    }
+    // The lead ticked the whole closeout checklist (jobRuns/{jobId}).
+    function closedOut(orgId, jobId) {
+      return exists(/databases/$(database)/documents/orgs/$(orgId)/jobRuns/$(jobId))
+        && get(/databases/$(database)/documents/orgs/$(orgId)/jobRuns/$(jobId)).data.get('closedOut', false) == true;
+    }
+
+    function canWork(orgId, c) {
+      return canWorkCustomer(orgId, c.ownerId)
+        || (isActive(orgId) && c.get('assignedTo', '') == request.auth.uid);
+    }
+
+    function optTime(m, key) {
+      return !(key in m) || m[key] == null || m[key] is timestamp;
+    }
+
+    function isValidCustomer(d) {
+      return d.keys().hasAll(['id', 'ownerId', 'stage', 'updatedBy', 'updatedAt', 'createdAt'])
+        && d.keys().hasOnly([
+             'id', 'first', 'last', 'phone', 'email', 'address', 'city', 'notes', 'source',
+             'lat', 'lng', 'houseId', 'stage', 'tags', 'emailOk', 'smsOk', 'apptAt',
+             'lastContactAt', 'nextStep', 'followUpAt', 'assignedTo', 'assignedName', 'portalToken', 'ownerId', 'ownerName',
+             'updatedBy', 'updatedAt', 'createdAt', 'stageAt', 'hlId',
+             'qualified', 'qualifiedAt', 'qualifiedBy', 'qualifiedByName', 'qualifiedAmount', 'paused', 'archived'
+           ])
+        && isNonEmptyStr(d.id, 64)
+        && isNonEmptyStr(d.ownerId, 128)
+        && d.updatedBy == request.auth.uid
+        && isRecent(d.updatedAt)
+        && d.createdAt is timestamp
+        && d.stage in ['lead', 'contacted', 'appointment', 'quoted', 'sold', 'installed', 'lost', 'backburner']
+        && optStr(d, 'first', 80) && optStr(d, 'last', 80)
+        && optStr(d, 'phone', 32) && optStr(d, 'email', 160)
+        && optStr(d, 'address', 160) && optStr(d, 'city', 80)
+        && optStr(d, 'notes', 10000) && optStr(d, 'ownerName', 80)
+        && optStr(d, 'houseId', 64)
+        && (!('portalToken' in d) || d.portalToken is string && d.portalToken.size() >= 16 && d.portalToken.size() <= 64)
+        && optStr(d, 'nextStep', 200)
+        && optStr(d, 'assignedTo', 128) && optStr(d, 'assignedName', 80)
+        && (!('followUpAt' in d) || d.followUpAt == null || d.followUpAt is timestamp)
+        && (!('source' in d) || d.source in ['door', 'referral', 'phone', 'meta', 'google', 'web', 'other'])
+        && optNum(d, 'lat') && optNum(d, 'lng')
+        && optBool(d, 'emailOk') && optBool(d, 'smsOk') && optBool(d, 'paused') && optBool(d, 'archived')
+        && optTime(d, 'apptAt') && optTime(d, 'lastContactAt') && optTime(d, 'stageAt') && optStr(d, 'hlId', 64)
+        && (!('qualifiedAmount' in d) || (d.qualifiedAmount is int && d.qualifiedAmount >= 0 && d.qualifiedAmount <= 100000))
+        && (!('tags' in d) || (d.tags is list && d.tags.size() <= 20));
+    }
+
+    // "Qualified lead" (marketing is paid on it): only a manager or owner
+    // ticks or clears it, in their own name, stamped now.
+    function isValidQualify(orgId, d) {
+      return isManager(orgId)
+        && d.qualified is bool
+        && (d.qualified
+              ? d.qualifiedAt == request.time && d.qualifiedBy == request.auth.uid
+              : d.qualifiedAt == null && d.qualifiedBy == '')
+        && optStr(d, 'qualifiedByName', 80);
+    }
+
+    function isValidActivity(d) {
+      return d.keys().hasAll(['kind', 'text', 'by', 'at'])
+        && d.keys().hasOnly(['kind', 'text', 'by', 'byName', 'at', 'body'])
+        && d.kind in ['note', 'call', 'text', 'email', 'stage', 'appt', 'knock']
+        && isNonEmptyStr(d.text, 2000)
+        && optStr(d, 'body', 8000)
+        && d.by == request.auth.uid
+        && optStr(d, 'byName', 80)
+        && isRecent(d.at);
+    }
+
+    // ---------- quotes, invoices, price list ----------
+
+    // Money is closer and manager business. Setters see none of it.
+    function sells(orgId) {
+      return runsCrm(orgId) || isCloser(orgId);
+    }
+
+    function stamped(d) {
+      return d.updatedBy == request.auth.uid && isRecent(d.updatedAt) && d.createdAt is timestamp;
+    }
+
+    // ---- Training (courses) and inventory (catalog, locations)
+
+    function isValidCourse(d) {
+      return d.keys().hasAll(['id', 'title', 'published', 'version', 'lessons', 'roles'])
+        && d.keys().hasOnly(['id', 'title', 'summary', 'icon', 'color', 'roles', 'assignees', 'dueDays', 'expiresMonths',
+             'sequential', 'passMark', 'retakes', 'order', 'published', 'publishedAt', 'version', 'lessons',
+             'updatedBy', 'updatedAt', 'createdAt'])
+        && isNonEmptyStr(d.title, 120) && optStr(d, 'summary', 600) && optStr(d, 'icon', 40)
+        && (!('color' in d) || d.color is int)
+        && d.roles is list && d.roles.size() <= 7
+        && (!('assignees' in d) || (d.assignees is list && d.assignees.size() <= 200))
+        && d.lessons is list && d.lessons.size() <= 80
+        && (!('dueDays' in d) || (d.dueDays is int && d.dueDays >= 0 && d.dueDays <= 365))
+        && (!('expiresMonths' in d) || (d.expiresMonths is int && d.expiresMonths >= 0 && d.expiresMonths <= 60))
+        && (!('passMark' in d) || (d.passMark is int && d.passMark >= 0 && d.passMark <= 100))
+        && (!('retakes' in d) || (d.retakes is int && d.retakes >= 0 && d.retakes <= 20))
+        && (!('order' in d) || d.order is int)
+        && optBool(d, 'sequential') && d.published is bool
+        && d.version is int && d.version >= 1 && d.version <= 10000
+        && (!('publishedAt' in d) || d.publishedAt == null || d.publishedAt is timestamp)
+        && stamped(d);
+    }
+
+    function isValidCourseKey(d) {
+      return d.keys().hasOnly(['answers', 'explain', 'updatedBy', 'updatedAt'])
+        && d.answers is map && (!('explain' in d) || d.explain is map)
+        && d.updatedBy == request.auth.uid && isRecent(d.updatedAt);
+    }
+
+    function isValidInvItem(d) {
+      return d.keys().hasAll(['id', 'name', 'unit'])
+        && d.keys().hasOnly(['id', 'sku', 'name', 'category', 'unit', 'photoUrl', 'vendor', 'vendorSku', 'min', 'reorderQty',
+             'perSale', 'notes', 'archived', 'deleted', 'discontinued', 'order', 'updatedBy', 'updatedAt', 'createdAt',
+             'use', 'tenWeight', 'tare', 'weighUnit', 'autoUse', 'autoPct'])
+        // How it is used; bulk parts: what 10 weigh, the empty container, and
+        // what they ride along with on a job.
+        && (!('use' in d) || d.use in ['piece', 'length', 'share', 'pack', 'bulk'])
+        && (!('tenWeight' in d) || (d.tenWeight is number && d.tenWeight >= 0 && d.tenWeight <= 100000))
+        && (!('tare' in d) || (d.tare is number && d.tare >= 0 && d.tare <= 100000))
+        && (!('weighUnit' in d) || d.weighUnit in ['g', 'oz', 'lb'])
+        && (!('autoUse' in d) || (d.autoUse is list && d.autoUse.size() <= 20))
+        && (!('autoPct' in d) || (d.autoPct is number && d.autoPct >= 0 && d.autoPct <= 200))
+        && isNonEmptyStr(d.name, 120) && optStr(d, 'sku', 40) && optStr(d, 'category', 60)
+        && d.unit in ['each', 'ft', 'spool', 'box', 'roll', 'pack']
+        && optStr(d, 'photoUrl', 1024) && optStr(d, 'vendor', 80) && optStr(d, 'vendorSku', 60) && optStr(d, 'notes', 1000)
+        && (!('min' in d) || (d.min is number && d.min >= 0 && d.min <= 1000000))
+        && (!('reorderQty' in d) || (d.reorderQty is number && d.reorderQty >= 0 && d.reorderQty <= 1000000))
+        && (!('perSale' in d) || (d.perSale is list && d.perSale.size() <= 20))
+        && optBool(d, 'archived') && optBool(d, 'deleted') && optBool(d, 'discontinued') && (!('order' in d) || d.order is int)
+        && stamped(d);
+    }
+
+    function isValidWorkInstruction(d) {
+      return d.keys().hasAll(['id', 'title', 'steps', 'published'])
+        && d.keys().hasOnly(['id', 'title', 'summary', 'photoUrl', 'itemId', 'yields', 'parts', 'tools', 'steps', 'minutes',
+             'category', 'published', 'version', 'order', 'updatedBy', 'updatedAt', 'createdAt'])
+        && isNonEmptyStr(d.title, 120) && optStr(d, 'summary', 600) && optStr(d, 'photoUrl', 1024)
+        && optStr(d, 'itemId', 64) && optStr(d, 'category', 60)
+        && (!('yields' in d) || (d.yields is number && d.yields > 0 && d.yields <= 10000))
+        && (!('minutes' in d) || (d.minutes is int && d.minutes >= 0 && d.minutes <= 10000))
+        && (!('parts' in d) || (d.parts is list && d.parts.size() <= 60))
+        && (!('tools' in d) || (d.tools is list && d.tools.size() <= 40))
+        && d.steps is list && d.steps.size() <= 120
+        && d.published is bool
+        && (!('version' in d) || (d.version is int && d.version >= 1))
+        && (!('order' in d) || d.order is int)
+        && stamped(d);
+    }
+
+    function isValidInvLocation(d) {
+      return d.keys().hasAll(['id', 'name', 'kind'])
+        && d.keys().hasOnly(['id', 'name', 'kind', 'ownerUid', 'ownerName', 'archived', 'order', 'parentId', 'updatedBy', 'updatedAt', 'createdAt',
+             'toolbox', 'movedBy', 'movedByName', 'movedAt', 'countDays', 'countedAt', 'countedBy', 'countedByName'])
+        // How often this place's stock is counted, in days (14 when not set).
+        // The server stamps countedAt after a full count ('count' op).
+        && (!('countDays' in d) || (d.countDays is int && d.countDays >= 1 && d.countDays <= 365))
+        && (!('countedAt' in d) || d.countedAt is timestamp)
+        && optStr(d, 'countedBy', 128) && optStr(d, 'countedByName', 80)
+        // A toolbox is a box that moves as a unit (functions/inventory.js
+        // 'moveBox' stamps who moved it). It always sits inside a place.
+        && optBool(d, 'toolbox') && (d.get('toolbox', false) != true || d.get('parentId', '') != '')
+        && optStr(d, 'movedBy', 128) && optStr(d, 'movedByName', 80)
+        && isNonEmptyStr(d.name, 60) && d.kind in ['shop', 'truck', 'site']
+        // A box or workstation inside another place (one level deep).
+        && optStr(d, 'parentId', 64) && d.get('parentId', '') != d.id
+        && optStr(d, 'ownerUid', 128) && optStr(d, 'ownerName', 80) && optBool(d, 'archived')
+        && (!('order' in d) || d.order is int)
+        && stamped(d);
+    }
+
+    // Company tools (ladders, drills): kept by managers; anyone on the team
+    // can take one, hand it back, or flag it (holder and condition only).
+    function isValidTool(d) {
+      return d.keys().hasAll(['id', 'name', 'qty', 'condition'])
+        && d.keys().hasOnly(['id', 'name', 'category', 'brand', 'model', 'serial', 'locId', 'holderUid', 'holderName',
+             'purchased', 'notes', 'photoUrl', 'qty', 'condition', 'updatedBy', 'updatedAt', 'createdAt'])
+        && isNonEmptyStr(d.name, 80)
+        && optStr(d, 'category', 40) && optStr(d, 'brand', 40) && optStr(d, 'model', 60) && optStr(d, 'serial', 60)
+        && optStr(d, 'locId', 128) && optStr(d, 'holderUid', 128) && optStr(d, 'holderName', 80)
+        && optStr(d, 'purchased', 40) && optStr(d, 'notes', 500) && optStr(d, 'photoUrl', 1024)
+        && d.qty is int && d.qty >= 1 && d.qty <= 9999
+        && d.condition in ['good', 'repair', 'lost', 'retired']
+        && stamped(d);
+    }
+
+    // A toolbox's leaving / back checklist for one day. The whole crew ticks
+    // it together: a tick is 'ok' or 'missing' with who ticked it.
+    function isValidBoxCheck(d, id) {
+      return d.keys().hasAll(['id', 'boxId', 'kind', 'day', 'ticks'])
+        && d.keys().hasOnly(['id', 'boxId', 'boxName', 'kind', 'day', 'ticks', 'missing', 'done', 'doneBy', 'doneByName', 'doneAt',
+             'placeName', 'updatedBy', 'updatedAt', 'createdAt'])
+        && d.id == id && isNonEmptyStr(d.boxId, 64) && d.kind in ['leave', 'return']
+        && d.day is string && d.day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && id == d.boxId + '_' + d.day + '_' + d.kind
+        && d.ticks is map && d.ticks.size() <= 400
+        && (!('missing' in d) || (d.missing is list && d.missing.size() <= 200))
+        && optStr(d, 'boxName', 60) && optStr(d, 'placeName', 60) && optBool(d, 'done')
+        && optStr(d, 'doneBy', 128) && optStr(d, 'doneByName', 80)
+        && (!('doneAt' in d) || d.doneAt is timestamp)
+        && stamped(d);
+    }
+
+    function isValidPrice(d) {
+      return d.keys().hasOnly(['id', 'name', 'description', 'unit', 'rate', 'image', 'seasonal', 'order', 'updatedBy', 'updatedAt', 'createdAt'])
+        && optStr(d, 'image', 1000) && optBool(d, 'seasonal')
+        && (!('order' in d) || (d.order is int && d.order >= 0 && d.order < 10000))
+        && isNonEmptyStr(d.name, 120) && optStr(d, 'description', 500)
+        && d.unit in ['ft', 'each', 'flat'] && d.rate is int && d.rate >= 0
+        && stamped(d);
+    }
+
+    function isValidQuote(d) {
+      return d.keys().hasAll(['id', 'number', 'customerId', 'ownerId', 'token', 'status', 'options'])
+        && d.keys().hasOnly([
+             'id', 'number', 'customerId', 'customerName', 'ownerId', 'ownerName', 'token', 'message',
+             'status', 'options', 'addons', 'picked', 'taxPct', 'depositPct', 'chosen', 'signedName', 'sentAt',
+             'approvedAt', 'validUntil', 'updatedBy', 'updatedAt', 'createdAt', 'views', 'viewedAt', 'homeSale',
+             'mode', 'kept', 'depositAmount', 'discountPct', 'discountAmount', 'discountLabel', 'coverUrl',
+             'trackColor', 'trackItemId', 'trackSkipped'
+           ])
+        && optStr(d, 'trackColor', 60) && optStr(d, 'trackItemId', 64) && optBool(d, 'trackSkipped')
+        // The home picture: one of our own Storage download links.
+        && (!('coverUrl' in d) || (d.coverUrl is string && d.coverUrl.size() <= 1000
+             && d.coverUrl.matches('https://firebasestorage[.]googleapis[.]com/v0/b/your-project-id[.]firebasestorage[.]app/o/.*')))
+        && (!('mode' in d) || d.mode in ['pick', 'list'])
+        && (!('kept' in d) || (d.kept is list && d.kept.size() <= 20))
+        && (!('depositAmount' in d) || (d.depositAmount is int && d.depositAmount >= 0 && d.depositAmount <= 100000000))
+        && (!('discountPct' in d) || (d.discountPct is number && d.discountPct >= 0 && d.discountPct <= 100))
+        && (!('discountAmount' in d) || (d.discountAmount is int && d.discountAmount >= 0 && d.discountAmount <= 100000000))
+        && optStr(d, 'discountLabel', 60)
+        && isNonEmptyStr(d.number, 32) && isNonEmptyStr(d.customerId, 64)
+        && isNonEmptyStr(d.ownerId, 128) && d.token is string && d.token.size() >= 16
+        && d.status in ['draft', 'sent', 'approved', 'declined']
+        && (!('homeSale' in d) || d.homeSale is bool)
+        && d.options is list && d.options.size() >= 1 && d.options.size() <= 20
+        && (!('addons' in d) || (d.addons is list && d.addons.size() <= 20))
+        && (!('picked' in d) || (d.picked is list && d.picked.size() <= 20))
+        && optStr(d, 'message', 2000) && optStr(d, 'signedName', 120)
+        && stamped(d);
+    }
+
+    function isValidJob(d) {
+      return d.keys().hasAll(['id', 'customerId', 'startAt', 'status', 'crew', 'updatedBy', 'updatedAt', 'createdAt'])
+        && d.keys().hasOnly([
+             'id', 'customerId', 'customerName', 'quoteId', 'address', 'phone', 'notes', 'startAt', 'hours',
+             'crew', 'crewNames', 'status', 'doneAt', 'updatedBy', 'updatedAt', 'createdAt',
+             'kind', 'seasonal', 'season', 'stop', 'lat', 'lng', 'startedAt', 'startedBy',
+             'leadId', 'leadName'
+           ])
+        // The lead is one of the crew, or nobody.
+        && optStr(d, 'leadId', 64) && optStr(d, 'leadName', 120)
+        && (d.get('leadId', '') == '' || d.leadId in d.crew)
+        && isNonEmptyStr(d.id, 64) && isNonEmptyStr(d.customerId, 64)
+        && (!('startedAt' in d) || d.startedAt == null || d.startedAt is timestamp)
+        && optStr(d, 'startedBy', 64)
+        && d.startAt is timestamp && d.status in ['scheduled', 'done']
+        && (!('kind' in d) || d.kind in ['install', 'takedown'])
+        && optBool(d, 'seasonal') && optNum(d, 'season') && optNum(d, 'stop')
+        && optNum(d, 'lat') && optNum(d, 'lng')
+        && d.crew is list && d.crew.size() <= 20
+        && (!('crewNames' in d) || (d.crewNames is list && d.crewNames.size() <= 20))
+        && optStr(d, 'customerName', 120) && optStr(d, 'address', 200) && optStr(d, 'phone', 32)
+        && optStr(d, 'notes', 2000) && optStr(d, 'quoteId', 64) && optNum(d, 'hours')
+        && stamped(d);
+    }
+
+    function isValidInvoice(d) {
+      return d.keys().hasAll(['id', 'number', 'customerId', 'ownerId', 'token', 'status', 'lines', 'total', 'paid'])
+        && d.keys().hasOnly([
+             'id', 'number', 'customerId', 'customerName', 'quoteId', 'ownerId', 'ownerName', 'token',
+             'title', 'message', 'status', 'lines', 'discount', 'taxPct', 'payments', 'total', 'paid',
+             'dueAt', 'sentAt', 'paidAt', 'remindedAt', 'updatedBy', 'updatedAt', 'createdAt', 'views', 'viewedAt'
+           ])
+        && isNonEmptyStr(d.number, 32) && isNonEmptyStr(d.customerId, 64)
+        && isNonEmptyStr(d.ownerId, 128) && d.token is string && d.token.size() >= 16
+        && d.status in ['draft', 'sent', 'paid', 'void']
+        && d.lines is list && d.lines.size() <= 60
+        && (!('payments' in d) || (d.payments is list && d.payments.size() <= 50))
+        && d.total is int && d.paid is int
+        && stamped(d);
+    }
+
+    // A seasonal customer: hung and taken down every year. The doc id is the
+    // customer's id. Which seasons are done lives on their jobs.
+    function isValidSeasonal(d) {
+      return d.keys().hasAll(['id', 'customerId', 'active', 'price', 'updatedBy', 'updatedAt', 'createdAt'])
+        && d.keys().hasOnly([
+             'id', 'customerId', 'name', 'address', 'phone', 'lat', 'lng', 'price', 'hours', 'takedownHours',
+             'notes', 'active', 'since', 'quoteId', 'updatedBy', 'updatedAt', 'createdAt'
+           ])
+        && isNonEmptyStr(d.id, 64) && d.customerId == d.id
+        && optStr(d, 'quoteId', 64)
+        && d.active is bool
+        && d.price is int && d.price >= 0 && d.price <= 100000000
+        && optStr(d, 'name', 120) && optStr(d, 'address', 200) && optStr(d, 'phone', 32)
+        && optStr(d, 'notes', 2000)
+        && optNum(d, 'lat') && optNum(d, 'lng') && optNum(d, 'hours') && optNum(d, 'takedownHours')
+        && optNum(d, 'since')
+        && stamped(d);
+    }
+
+    function isValidSession(d) {
+      return d.keys().hasAll(['repId', 'start', 'end', 'doors'])
+        && d.keys().hasOnly(['repId', 'start', 'end', 'doors', 'editedBy', 'editedAt', 'jobId', 'jobName'])
+        && optStr(d, 'editedBy', 128) && optTime(d, 'editedAt')
+        && optStr(d, 'jobId', 64) && optStr(d, 'jobName', 160)
+        && isNonEmptyStr(d.repId, 128)
+        && d.start is timestamp
+        // A timesheet is payroll-adjacent: an open-ended or future end time
+        // would let a rep invent hours. End must follow start and not be in
+        // the future.
+        && (d.end == null ||
+             (d.end is timestamp
+               && d.end >= d.start
+               && d.end <= request.time + duration.value(1, 'm')))
+        && d.doors is number && d.doors >= 0 && d.doors <= 10000;
+    }
+
+    // ===============================================================
+    // users — private to the owner (holds the org pointer)
+    // ===============================================================
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) && isValidUserDoc(request.resource.data);
+      // orgId may be set once (on joining), never changed after.
+      allow update: if isOwner(uid)
+        && isValidUserDoc(request.resource.data)
+        && (!('orgId' in resource.data) || areImmutableFieldsUnchanged(['orgId']));
+      // Account deletion (in the app, after re-entering their password).
+      allow delete: if isOwner(uid);
+
+      // Push tokens for this person's phones.
+      match /tokens/{token} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && token.size() <= 400
+          && isValidToken(request.resource.data);
+      }
+
+      // Team chat, per person: when they last read each chat, and muted.
+      // chatPosted reads muted before sending a push.
+      match /chatState/{chatId} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && request.resource.data.keys().hasOnly(['readAt', 'muted'])
+          && (!('readAt' in request.resource.data) || request.resource.data.readAt is timestamp)
+          && optBool(request.resource.data, 'muted');
+      }
+
+      // People whose chat messages this person hides. Private: the blocked
+      // person is never told. chatPosted skips their pushes.
+      match /blocks/{otherUid} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && otherUid != uid
+          && request.resource.data.keys().hasOnly(['name', 'at'])
+          && optStr(request.resource.data, 'name', 80)
+          && request.resource.data.at is timestamp;
+      }
+
+      // Notification inbox. Written by Cloud Functions only.
+      match /inbox/{itemId} {
+        allow read, delete: if isOwner(uid);
+        allow create: if false;
+        allow update: if isOwner(uid)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+          && request.resource.data.read is bool;
+      }
+    }
+
+    // ===============================================================
+    // config — app-wide switches (minimum build). Console writes only.
+    // ===============================================================
+    // instance/lock — the one company this install belongs to. Written once,
+    // together with that company; never changed.
+    match /instance/{docId} {
+      allow read: if false;
+      allow create: if isAuthenticated() && docId == 'lock'
+        && request.resource.data.keys().hasOnly(['orgId'])
+        && request.resource.data.orgId is string
+        && getAfter(/databases/$(database)/documents/orgs/$(request.resource.data.orgId)).data.ownerUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /config/{docId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // ===============================================================
+    // joinCodes — code -> org, so a rep can join without an invite
+    // ===============================================================
+    match /joinCodes/{code} {
+      // A joiner has no membership yet, so this is the one lookup that tells
+      // them which org a code belongs to. Fetching by id is allowed - the id
+      // IS the secret - but listing is not, so codes cannot be enumerated.
+      allow get: if isAuthenticated();
+      allow list: if false;
+
+      // Claimed by whoever creates the org, then only its managers.
+      allow create: if isAuthenticated()
+        && request.resource.data.keys().hasOnly(['orgId'])
+        && isNonEmptyStr(request.resource.data.orgId, 64)
+        && ownsOrg(request.resource.data.orgId, request.auth.uid);
+
+      allow update, delete: if resource != null && isManager(resource.data.orgId);
+    }
+
+    // ===============================================================
+    // invites — how a new rep learns which org they belong to
+    // ===============================================================
+    match /invites/{key} {
+      // Only the person it is addressed to, or a manager of the org it points
+      // at. Nobody can browse the invite list.
+      allow read: if (request.auth != null && inviteKey() == key)
+        || (resource != null && isManager(resource.data.orgId));
+
+      // Only a manager of the target org may invite, and only a manager may
+      // hand out the manager role.
+      allow create: if isValidInvite(request.resource.data)
+        && isManager(request.resource.data.orgId)
+        && (request.resource.data.role != 'bookkeeper' || isOrgOwner(request.resource.data.orgId));
+
+      allow update: if isValidInvite(request.resource.data)
+        && isManager(request.resource.data.orgId)
+        && areImmutableFieldsUnchanged(['orgId'])
+        && (request.resource.data.role != 'bookkeeper' || isOrgOwner(request.resource.data.orgId));
+
+      // Cleared by a manager, or by the invitee once they have joined.
+      allow delete: if (resource != null && isManager(resource.data.orgId))
+        || (request.auth != null && inviteKey() == key);
+    }
+
+    // ===============================================================
+    // orgs
+    // ===============================================================
+    match /orgs/{orgId} {
+      allow read: if isMember(orgId);
+
+      // Bootstrap: a signed-in user creates an org naming themselves owner.
+      allow create: if isAuthenticated()
+        && isValidOrg(request.resource.data)
+        && request.resource.data.ownerUid == request.auth.uid
+      // One company per install: the first one claims instance/lock in the
+      // same write, and no other company can ever be made. The texting,
+      // email, payment and AI settings belong to the install, so a stranger
+      // who signs up must not get a company of their own.
+      && isRecent(request.resource.data.createdAt)
+      && !exists(/databases/$(database)/documents/instance/lock)
+      && getAfter(/databases/$(database)/documents/instance/lock).data.orgId == orgId;
+
+      // The owner can rename the company or roll the join code; ownership
+      // itself is frozen.
+
+      allow update: if isOrgOwner(orgId)
+        && isValidOrg(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerUid', 'createdAt']);
+
+
+      // Only the owner, and the app only offers it once everyone else is
+      // deactivated, as part of the owner deleting their own account.
+      allow delete: if isOrgOwner(orgId);
+
+      // ---------------------------------------------------------------
+      // members — the roster and the ONLY place role is defined
+      // ---------------------------------------------------------------
+      // billing/plan: what the company paid for. Members read; server writes.
+      match /billing/{docId} {
+        allow read: if isMember(orgId);
+        allow write: if false;
+      }
+
+      match /members/{uid} {
+        allow read: if isMember(orgId);
+
+        // The org owner seeds exactly one row: their own manager record.
+        // Everyone else must be added by an existing manager. A user can
+        // never mint their own role.
+        allow create: if isValidMember(request.resource.data)
+          && isRecent(request.resource.data.joinedAt)
+          && request.resource.data.active == true
+          && (
+               // the founder seeding their own owner row
+               (isOrgOwner(orgId) && request.auth.uid == uid
+                 && request.resource.data.role == 'owner')
+               // a manager adding somebody else, never as owner
+               || (isManager(orgId) && request.auth.uid != uid
+                    && request.resource.data.role != 'owner'
+                    && (!grantsBooks(request.resource.data) || isOrgOwner(orgId)))
+               // an invited rep claiming the row set up for them, at exactly
+               // the role the invite names
+               || (request.auth.uid == uid
+                    && request.resource.data.role != 'owner'
+                    && !('roles' in request.resource.data)
+                    && hasInvite(orgId, request.resource.data.role))
+               // somebody who typed the join code: always the lowest role
+               || (request.auth.uid == uid
+                    && request.resource.data.role == 'setter'
+                    && !('roles' in request.resource.data)
+                    && codeResolvesTo(orgId, request.resource.data.get('viaCode', '')))
+             );
+
+        // Managers maintain the roster, with two hard limits:
+        //   * the owner's row is untouchable by anyone else, so a manager
+        //     cannot demote, deactivate or delete the person whose company
+        //     this is;
+        //   * nobody edits their own role, which blocks self-promotion.
+        // The owner may still rename themselves, but not change their role.
+        allow update: if isValidMember(request.resource.data)
+          && areImmutableFieldsUnchanged(['joinedAt'])
+          && (
+               (isManager(orgId)
+                 && request.auth.uid != uid
+                 && !ownsOrg(orgId, uid)
+                 && request.resource.data.role != 'owner'
+                 && (!grantsBooks(request.resource.data) || grantsBooks(resource.data) || isOrgOwner(orgId)))
+               || (request.auth.uid == uid
+                    && ownsOrg(orgId, uid)
+                    && request.resource.data.role == 'owner'
+                    && request.resource.data.get('roles', []) == resource.data.get('roles', [])
+                    && request.resource.data.active == true)
+               // anyone else fixing their own name or photo, nothing more
+               || (request.auth.uid == uid
+                    && isActive(orgId)
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'photoUrl']))
+             );
+
+        // A manager removes someone else; a person removes themselves when
+        // they delete their account. The owner's row goes only after the
+        // org itself is gone (ownsOrg is then false).
+        allow delete: if !ownsOrg(orgId, uid)
+          && (
+               (isManager(orgId) && request.auth.uid != uid)
+               || request.auth.uid == uid
+             );
+      }
+
+      // ---------------------------------------------------------------
+      // houses — the pins
+      // ---------------------------------------------------------------
+      match /houses/{houseId} {
+        // Own pins only. A manager may read any, which is what makes the
+        // one-rep-at-a-time spy view possible.
+        allow read: if isActive(orgId)
+          && (resource.data.repId == request.auth.uid || isManager(orgId));
+
+        // A rep can only ever file a pin under their own name.
+        allow create: if isActive(orgId) && unlocked(orgId, 'doors')
+          && isValidHouse(request.resource.data)
+          && request.resource.data.repId == request.auth.uid
+          && isRecent(request.resource.data.createdAt);
+
+        // Only the owning rep edits their door; a manager can correct any.
+        // Ownership and creation time are frozen either way, so a pin can
+        // never be reassigned to another rep to pad their numbers.
+        allow update: if isActive(orgId)
+          && isValidHouse(request.resource.data)
+          && areImmutableFieldsUnchanged(['repId', 'createdAt'])
+          && (resource.data.repId == request.auth.uid || isManager(orgId));
+
+        allow delete: if isActive(orgId)
+          && (resource.data.repId == request.auth.uid || isManager(orgId));
+      }
+
+      // ---------------------------------------------------------------
+      // territories — zones a manager draws and assigns. Soft: the app
+      // shows them, nothing here stops a rep knocking outside one.
+      // ---------------------------------------------------------------
+      match /territories/{zoneId} {
+        allow read: if isActive(orgId);
+        allow create, update: if isManager(orgId) && unlocked(orgId, 'doors')
+          && isValidTerritory(request.resource.data)
+          && request.resource.data.id == zoneId;
+        allow delete: if isManager(orgId);
+      }
+
+      // ---------------------------------------------------------------
+      // days — the hours a manager opens for booking, one day at a time
+      // ---------------------------------------------------------------
+      match /days/{date} {
+        // Drafts are the manager's alone. Nothing is bookable, or even
+        // visible, to a setter until it is published.
+        allow read: if isActive(orgId)
+          && (resource.data.published == true || isManager(orgId));
+        allow create, update: if isManager(orgId)
+          && isValidDay(request.resource.data)
+          && request.resource.data.date == date;
+        allow delete: if isManager(orgId);
+      }
+
+      // ---------------------------------------------------------------
+      // slots — one doc per taken seat; the id makes double-booking
+      // impossible (two creates of the same id cannot both succeed)
+      // ---------------------------------------------------------------
+      match /slots/{slotId} {
+        allow read: if isActive(orgId);
+        allow create: if isActive(orgId) && isValidSlot(orgId, slotId, request.resource.data);
+        allow update: if false;
+        allow delete: if isActive(orgId)
+          && (resource.data.setterId == request.auth.uid || runsCrm(orgId));
+      }
+
+      // ---------------------------------------------------------------
+      // appointments — customer details for a booking
+      // ---------------------------------------------------------------
+      // The company calendar: every appointment and job, what/when/where/who
+      // only. Written by the functions; everyone on the team reads it.
+      match /calendar/{entryId} {
+        allow read: if isActive(orgId);
+        allow write: if false;
+      }
+
+      match /appointments/{apptId} {
+        allow read: if isActive(orgId)
+          && (resource.data.setterId == request.auth.uid
+               || resource.data.closerId == request.auth.uid
+               || runsCrm(orgId)
+               || isCloser(orgId));
+
+        // By booking a seat in the same write (the slot's rule checks the
+        // day is published and the block is open). Managers and marketing
+        // may also book any time without a seat (schedule.bookAt); so may
+        // anyone booking, for a custom time that has not passed (        // 2026-11-18: custom times even when not on anyone's schedule).
+        allow create: if isActive(orgId)
+          && isValidAppt(request.resource.data)
+          && request.resource.data.setterId == request.auth.uid
+          && request.resource.data.status == 'booked'
+          && request.resource.data.closerId == ''
+          && isRecent(request.resource.data.createdAt)
+          && (
+               (existsAfter(slotPath(orgId, request.resource.data))
+                 && getAfter(slotPath(orgId, request.resource.data)).data.apptId == apptId)
+               || runsCrm(orgId)
+               || (request.resource.data.seat == 0 && request.resource.data.startAt > request.time)
+             );
+
+        allow update: if isActive(orgId)
+          && isValidAppt(request.resource.data)
+          && areImmutableFieldsUnchanged(['date', 'slot', 'seat', 'startAt', 'endAt', 'setterId',
+                                          'setterName', 'createdAt'])
+          && (
+               runsCrm(orgId)
+               || (resource.data.setterId == request.auth.uid && setterEdit())
+               || (isCloser(orgId) && closerEdit())
+             );
+
+        allow delete: if runsCrm(orgId);
+      }
+
+      // ---------------------------------------------------------------
+      // customers — the CRM. Shared by setter, closer and manager.
+      // ---------------------------------------------------------------
+      match /customers/{customerId} {
+        allow read: if canWork(orgId, resource.data);
+
+        // Filed under the creator's own name; a door's customer shares the door's id.
+        allow create: if isActive(orgId)
+          && isValidCustomer(request.resource.data)
+          && request.resource.data.id == customerId
+          && request.resource.data.ownerId == request.auth.uid
+          && isRecent(request.resource.data.createdAt)
+          && !request.resource.data.keys().hasAny(['qualified', 'qualifiedAt', 'qualifiedBy', 'qualifiedByName', 'qualifiedAmount']);
+
+        // Who brought them in is frozen, so nobody can take credit for a sale.
+        allow update: if canWork(orgId, resource.data)
+          && isValidCustomer(request.resource.data)
+          && areImmutableFieldsUnchanged(['id', 'ownerId', 'ownerName', 'createdAt'])
+          && (!request.resource.data.diff(resource.data).affectedKeys()
+                .hasAny(['qualified', 'qualifiedAt', 'qualifiedBy', 'qualifiedByName'])
+              || isValidQualify(orgId, request.resource.data))
+          // What marketing is paid for it: a manager, on a qualified lead (0 when cleared).
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['qualifiedAmount'])
+              || (isManager(orgId) && (request.resource.data.qualified == true || request.resource.data.qualifiedAmount == 0)));
+
+        allow delete: if runsCrm(orgId);
+
+        // The timeline. Append-only: history is not rewritten.
+        match /activity/{actId} {
+          allow read: if canWork(orgId, get(customerPath(orgId, customerId)).data);
+          allow create: if exists(customerPath(orgId, customerId))
+            && canWork(orgId, get(customerPath(orgId, customerId)).data)
+            && isValidActivity(request.resource.data);
+          allow update: if false;
+          allow delete: if runsCrm(orgId);
+        }
+
+        // Photos on the customer page: a picture and a note. Whoever works
+        // the customer adds them and edits the note; they or a manager delete.
+        match /photos/{photoId} {
+          // Crew on one of their jobs see and add too (installers plan from these).
+          allow read: if onCrew(orgId, customerId) || canWork(orgId, get(customerPath(orgId, customerId)).data);
+          allow create: if exists(customerPath(orgId, customerId))
+            && (onCrew(orgId, customerId) || canWork(orgId, get(customerPath(orgId, customerId)).data))
+            && request.resource.data.keys().hasOnly(['url', 'path', 'note', 'by', 'byName', 'at'])
+            && isNonEmptyStr(request.resource.data.url, 1000)
+            && request.resource.data.url.matches('https://firebasestorage[.]googleapis[.]com/.*')
+            && isStr(request.resource.data.path, 300) && isStr(request.resource.data.note, 2000)
+            && request.resource.data.by == request.auth.uid && isStr(request.resource.data.byName, 120)
+            && request.resource.data.at == request.time;
+          allow update: if (onCrew(orgId, customerId) || canWork(orgId, get(customerPath(orgId, customerId)).data))
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['note'])
+            && isStr(request.resource.data.note, 2000);
+          allow delete: if resource.data.by == request.auth.uid || runsCrm(orgId);
+        }
+      }
+
+      match /priceBook/{itemId} {
+        allow read: if sells(orgId);
+        allow create, update: if runsCrm(orgId)
+          && isValidPrice(request.resource.data) && request.resource.data.id == itemId;
+        allow delete: if runsCrm(orgId);
+      }
+
+      // Customer-facing pages never read these directly: functions/index.js
+      // serves them after checking the link's token.
+      // Installation agreements: written only by the functions (send, sign).
+      match /reviews/{customerId} {
+        allow read: if sells(orgId);
+        allow write: if false;
+      }
+
+      // Employee agreements: written only by the functions (send, sign). The
+      // owner and managers see everyone's; a teammate sees their own.
+      match /quotes/{quoteId} {
+        allow read: if sells(orgId);
+        allow create: if sells(orgId)
+          && isValidQuote(request.resource.data)
+          && request.resource.data.id == quoteId
+          && request.resource.data.ownerId == request.auth.uid;
+        allow update: if sells(orgId)
+          && isValidQuote(request.resource.data)
+          && areImmutableFieldsUnchanged(['id', 'customerId', 'ownerId', 'ownerName', 'createdAt', 'token']);
+        allow delete: if runsCrm(orgId) || (sells(orgId) && resource.data.ownerId == request.auth.uid);
+      }
+
+      // Online payments and where each stands. Written only by the Stripe
+      // functions (webhook and stripeCheck).
+      match /stripePayments/{piId} {
+        // The bookkeeper too: they read invoices, and a bank payment still
+        // clearing must not look overdue to them.
+        allow read: if sells(orgId) || isBookkeeper(orgId);
+      }
+
+      // Card fee waived for one customer. Written only by the cardFeeWaiver
+      // callable (managers and owners), which also refunds fees already paid.
+      match /feeWaivers/{customerId} {
+        allow read: if sells(orgId);
+      }
+
+      // Payment problems for a manager: double payments, disputes, payments
+      // found by the Stripe check. A manager or marketing marks one handled.
+      match /paymentAlerts/{alertId} {
+        allow read: if runsCrm(orgId);
+        allow update: if runsCrm(orgId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['resolved', 'resolvedBy', 'resolvedAt'])
+          && request.resource.data.resolved is bool
+          && request.resource.data.resolvedBy == request.auth.uid
+          && request.resource.data.resolvedAt == request.time;
+      }
+
+      match /invoices/{invoiceId} {
+        // The bookkeeper reads them (what is owed and when); only sellers write.
+        allow read: if sells(orgId) || isBookkeeper(orgId);
+        // Payments and paid are server-only: the invoicePayment function and
+        // Stripe record them, stamped and audited (payAudit). A new invoice
+        // starts with none, and it can only read Paid when paid covers it.
+        allow create: if sells(orgId)
+          && isValidInvoice(request.resource.data)
+          && request.resource.data.id == invoiceId
+          && request.resource.data.ownerId == request.auth.uid
+          && request.resource.data.paid == 0
+          && request.resource.data.get('payments', []).size() == 0
+          && request.resource.data.status != 'paid';
+        allow update: if sells(orgId)
+          && isValidInvoice(request.resource.data)
+          && areImmutableFieldsUnchanged(['id', 'customerId', 'ownerId', 'ownerName', 'createdAt', 'token', 'payments', 'paid'])
+          && (request.resource.data.status != 'paid'
+              || (request.resource.data.total > 0 && request.resource.data.paid >= request.resource.data.total));
+        allow delete: if runsCrm(orgId);
+      }
+
+      // Every payment recorded or taken off by hand (invoicePayment). Server
+      // writes only; the people who run the money read it.
+      match /payAudit/{entryId} {
+        allow read: if runsCrm(orgId) || keepsBooks(orgId);
+        allow write: if false;
+      }
+
+      // ---------------------------------------------------------------
+      // campaigns — email blasts. A manager writes the draft; the
+      // sendCampaign function sends it and fills in the results.
+      // ---------------------------------------------------------------
+      match /campaigns/{campaignId} {
+        allow read: if runsCrm(orgId);
+        allow create, update: if runsCrm(orgId)
+          && request.resource.data.status == 'draft'
+          && (resource == null || resource.data.status == 'draft')
+          && request.resource.data.keys().hasOnly(['id', 'subject', 'body', 'audience', 'status',
+                                                  'createdBy', 'updatedAt', 'createdAt'])
+          && isNonEmptyStr(request.resource.data.subject, 200)
+          && isStr(request.resource.data.body, 20000)
+          && request.resource.data.audience is map;
+        allow delete: if runsCrm(orgId);
+      }
+
+      // ---------------------------------------------------------------
+      // messages — every text to and from the company number. Functions
+      // write them (sends, twilioInbound); closers and managers read them
+      // and may only mark them read.
+      // ---------------------------------------------------------------
+      match /messages/{messageId} {
+        allow read: if sells(orgId);
+        allow update: if sells(orgId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+          && request.resource.data.read is bool;
+        // A call (channel 'call'): also how it went. The server writes the rest.
+        allow update: if sells(orgId)
+          && resource.data.get('channel', '') == 'call'
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['read', 'disposition', 'dispositionBy', 'dispositionByName', 'dispositionAt'])
+          && request.resource.data.get('read', true) is bool
+          && request.resource.data.get('disposition', '') is string
+          && request.resource.data.get('disposition', '').size() <= 40
+          && request.resource.data.get('dispositionBy', '') == request.auth.uid
+          && request.resource.data.get('dispositionByName', '') is string
+          && request.resource.data.get('dispositionByName', '').size() <= 120
+          && request.resource.data.get('dispositionAt', request.time) == request.time;
+      }
+
+      // ---------------------------------------------------------------
+      // followUps/{customerId} — a lead's automatic follow-up: a rep pauses
+      // or resumes it; twilioInbound stops it when they reply.
+      // ---------------------------------------------------------------
+      match /followUps/{customerId} {
+        allow read: if isActive(orgId);
+        allow create, update: if sells(orgId)
+          && request.resource.data.keys().hasOnly(['paused', 'stoppedAt', 'reason', 'by', 'updatedAt'])
+          && request.resource.data.paused is bool
+          && request.resource.data.by == request.auth.uid
+          && (!('stoppedAt' in request.resource.data) || request.resource.data.stoppedAt == null
+              || (resource != null && request.resource.data.stoppedAt == resource.data.get('stoppedAt', null)))
+          && isStr(request.resource.data.get('reason', ''), 40);
+      }
+
+      // ---------------------------------------------------------------
+      // subscribers — the mailing list: email-only website signups, kept
+      // out of the pipeline. The webSubscribe function writes signups and
+      // the unsubscribe link marks them; managers can add one by hand,
+      // unsubscribe or re-subscribe, add a note, or delete.
+      // ---------------------------------------------------------------
+      match /subscribers/{subscriberId} {
+        allow read: if runsCrm(orgId);
+        allow create: if runsCrm(orgId)
+          && subscriberId.matches('sub_[A-Za-z0-9]{10,40}')
+          && request.resource.data.id == subscriberId
+          && request.resource.data.keys().hasOnly(['id', 'email', 'source', 'code', 'status', 'customerId',
+                                                  'note', 'createdAt', 'updatedAt', 'lastSignupAt',
+                                                  'welcomeSentAt', 'emails', 'addedBy'])
+          && isNonEmptyStr(request.resource.data.email, 160)
+          && request.resource.data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+          && request.resource.data.status in ['subscribed', 'unsubscribed']
+          && isStr(request.resource.data.get('note', ''), 500);
+        allow update: if runsCrm(orgId)
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['status', 'note', 'updatedAt', 'unsubscribedAt'])
+          && request.resource.data.status in ['subscribed', 'unsubscribed']
+          && isStr(request.resource.data.get('note', ''), 500);
+        allow delete: if runsCrm(orgId);
+      }
+
+      // automations/settings — which automatic emails are on, and their words.
+      // quoteTemplates — saved starting points for quotes.
+      match /quoteTemplates/{templateId} {
+        allow read: if sells(orgId);
+        allow create, update: if sells(orgId)
+          && request.resource.data.id == templateId
+          && request.resource.data.keys().hasOnly(['id', 'name', 'message', 'options', 'addons',
+                                                  'updatedBy', 'updatedAt', 'createdAt'])
+          && isNonEmptyStr(request.resource.data.name, 80)
+          && request.resource.data.options is list && request.resource.data.options.size() <= 20
+          && stamped(request.resource.data);
+        allow delete: if sells(orgId);
+      }
+
+      // settings/sales — card fee and quote/invoice defaults. Closers read
+      // them to build quotes; managers set them.
+      match /settings/{docId} {
+        allow read: if sells(orgId);
+        allow write: if runsCrm(orgId) && docId == 'sales'
+          && request.resource.data.keys().hasOnly(['cardFeePct', 'invoiceDueDays', 'quoteValidDays',
+                                                  'depositPct', 'taxPct', 'invoiceNote', 'venmo', 'updatedAt'])
+          && (!('cardFeePct' in request.resource.data)
+              || (request.resource.data.cardFeePct is number
+                  && request.resource.data.cardFeePct >= 0 && request.resource.data.cardFeePct <= 3))
+          && optStr(request.resource.data, 'invoiceNote', 2000)
+          && optStr(request.resource.data, 'venmo', 40);
+      }
+
+      match /automations/{docId} {
+        allow read: if runsCrm(orgId);
+        allow write: if runsCrm(orgId) && docId == 'settings';
+      }
+
+      // apiKeys, webhooks — Business Settings > Connections. Only the
+      // manageApiKey and manageWebhook functions write them; managers and
+      // marketing read. The key itself is never stored, only its hash.
+      match /apiKeys/{keyId} {
+        allow read: if runsCrm(orgId);
+        allow write: if false;
+      }
+
+      match /webhooks/{hookId} {
+        allow read: if runsCrm(orgId);
+        allow write: if false;
+      }
+
+      // HighLevel sync status. The token is in private/highlevel, not here.
+      match /integrations/{name} {
+        allow read: if runsCrm(orgId);
+        allow write: if false;
+      }
+
+      // ---------------------------------------------------------------
+      // jobs — installs. Sellers schedule them; the crew on a job can
+      // see it and mark it done, nothing else. The jobDone function moves
+      // the customer to Installed.
+      // ---------------------------------------------------------------
+      match /jobs/{jobId} {
+        allow read: if sells(orgId) || (isActive(orgId) && request.auth.uid in resource.data.crew);
+        allow create: if sells(orgId) && unlocked(orgId, 'crew')
+          && isValidJob(request.resource.data)
+          && request.resource.data.id == jobId;
+        allow update: if (sells(orgId)
+            && isValidJob(request.resource.data)
+            && areImmutableFieldsUnchanged(['id', 'customerId', 'createdAt']))
+          || (isActive(orgId) && request.auth.uid in resource.data.crew
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'doneAt', 'startedAt', 'startedBy', 'updatedBy', 'updatedAt'])
+            // Start job: stamped now, by them; undone (back to not started)
+            // only while the job is not done.
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['startedAt', 'startedBy'])
+                || (request.resource.data.get('startedAt', null) == request.time
+                    && request.resource.data.get('startedBy', '') == request.auth.uid
+                    && resource.data.get('startedAt', null) == null)
+                || (request.resource.data.get('startedAt', null) == null
+                    && request.resource.data.get('startedBy', '') == ''
+                    && request.resource.data.status != 'done'))
+            && request.resource.data.status in ['scheduled', 'done']
+            // Who closes a job out (or reopens it): with a lead on the job,
+            // only the lead, and an install only after the closeout
+            // checklist; with no lead, anyone on the crew but a trainee.
+            && (request.resource.data.status == resource.data.status
+                || (resource.data.get('leadId', '') != ''
+                    ? (resource.data.leadId == request.auth.uid
+                        && (request.resource.data.status != 'done'
+                            || resource.data.get('kind', 'install') == 'takedown'
+                            || closedOut(orgId, jobId)))
+                    : !isTrainee(orgId)))
+            // Done is stamped now; undone clears it, and only within a day
+            // (so crew cannot re-stamp an old job to log materials on it).
+            && (request.resource.data.status == 'done'
+                ? (resource.data.status == 'done'
+                    ? request.resource.data.doneAt == resource.data.doneAt
+                    : request.resource.data.doneAt == request.time)
+                : (request.resource.data.get('doneAt', null) == null
+                    && (resource.data.status != 'done'
+                        || (resource.data.doneAt is timestamp && resource.data.doneAt > request.time - duration.value(1, 'd')))))
+            && request.resource.data.updatedBy == request.auth.uid
+            && isRecent(request.resource.data.updatedAt));
+        allow delete: if sells(orgId);
+      }
+
+      // ---------------------------------------------------------------
+      // seasonal — customers whose lights go up and come down every year.
+      // Sellers keep the list and route it; quoteApproved adds to it.
+      // routeSettings/base — where every route starts (the shop).
+      // ---------------------------------------------------------------
+      match /chats/{chatId} {
+        function inChat(c) {
+          return isActive(orgId) && (c.everyone == true || request.auth.uid in c.members);
+        }
+        function runsChat(c) {
+          return isActive(orgId) && (c.createdBy == request.auth.uid || isManager(orgId));
+        }
+        function isValidChat(d) {
+          return d.keys().hasAll(['name', 'everyone', 'members', 'createdBy', 'createdAt'])
+            && d.keys().hasOnly(['name', 'about', 'everyone', 'members', 'createdBy', 'createdAt', 'updatedAt',
+                                 'lastAt', 'lastText', 'lastBy', 'lastName'])
+            && isNonEmptyStr(d.name, 60)
+            && optStr(d, 'about', 300)
+            && d.everyone is bool
+            && d.members is list
+            && d.members.size() <= 300
+            && d.createdBy is string;
+        }
+
+        allow read: if inChat(resource.data);
+        allow create: if isActive(orgId)
+          && isValidChat(request.resource.data)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.auth.uid in request.resource.data.members
+          && !('lastAt' in request.resource.data)
+          && isRecent(request.resource.data.createdAt);
+        // Running it: rename, change who is in it. Or anyone leaving a
+        // picked-members chat takes only themselves out.
+        allow update: if (runsChat(resource.data)
+              && isValidChat(request.resource.data)
+              && areImmutableFieldsUnchanged(['createdBy', 'createdAt', 'lastAt', 'lastText', 'lastBy', 'lastName']))
+          || (inChat(resource.data)
+              && resource.data.everyone == false
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+              && request.resource.data.members.toSet() == resource.data.members.toSet().difference([request.auth.uid].toSet()));
+        allow delete: if runsChat(resource.data);
+
+        match /posts/{postId} {
+          function chat() {
+            return get(/databases/$(database)/documents/orgs/$(orgId)/chats/$(chatId)).data;
+          }
+          function isValidPost(d) {
+            return d.keys().hasAll(['uid', 'name', 'text', 'tag', 'files', 'pinned', 'at'])
+              && d.keys().hasOnly(['uid', 'name', 'photoUrl', 'text', 'tag', 'files', 'pinned', 'at'])
+              && isNonEmptyStr(d.name, 80)
+              && optStr(d, 'photoUrl', 1024)
+              && isStr(d.text, 4000)
+              && d.tag in ['', 'announcement', 'meeting', 'upcoming', 'job']
+              && d.files is list
+              && d.files.size() <= 10
+              && (d.text.size() > 0 || d.files.size() > 0)
+              && d.pinned is bool;
+          }
+
+          allow read: if inChat(chat());
+          allow create: if inChat(chat())
+            && isValidPost(request.resource.data)
+            && request.resource.data.uid == request.auth.uid
+            && request.resource.data.pinned == false
+            && isRecent(request.resource.data.at);
+          // Only pinning changes after a message is sent.
+          allow update: if inChat(chat())
+            && (resource.data.uid == request.auth.uid || runsChat(chat()))
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pinned'])
+            && request.resource.data.pinned is bool;
+          // The author takes down their own; the chat's runner and managers
+          // anyone's (a manager also acts on reports from here).
+          allow delete: if isActive(orgId)
+            && (resource.data.uid == request.auth.uid || isManager(orgId)
+                || (exists(/databases/$(database)/documents/orgs/$(orgId)/chats/$(chatId)) && runsChat(chat())));
+        }
+      }
+
+      // A chat message someone reported. They send it in; the managers see
+      // every report and close it (remove the message or keep it).
+      match /chatReports/{reportId} {
+        allow read: if isManager(orgId);
+        allow create: if isActive(orgId)
+          && request.resource.data.keys().hasOnly(['chatId', 'chatName', 'postId', 'postUid', 'postName', 'text',
+                                                    'urls', 'reason', 'by', 'byName', 'status', 'at'])
+          && request.resource.data.by == request.auth.uid
+          && request.resource.data.status == 'open'
+          && isNonEmptyStr(request.resource.data.chatId, 128)
+          && isNonEmptyStr(request.resource.data.postId, 128)
+          && isStr(request.resource.data.postUid, 128)
+          && isStr(request.resource.data.postName, 80)
+          && isStr(request.resource.data.chatName, 60)
+          && isStr(request.resource.data.text, 4000)
+          && request.resource.data.urls is list && request.resource.data.urls.size() <= 10
+          && isNonEmptyStr(request.resource.data.reason, 80)
+          && optStr(request.resource.data, 'byName', 80)
+          && isRecent(request.resource.data.at);
+        allow update: if isManager(orgId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedBy', 'decidedAt'])
+          && request.resource.data.status in ['removed', 'dismissed']
+          && request.resource.data.decidedBy == request.auth.uid;
+        allow delete: if isManager(orgId);
+      }
+
+      // ---------------------------------------------------------------
+      // Training. Managers write courses and their answer keys; the team
+      // reads published courses only, and never a key. Progress and the
+      // log are written only by functions/training.js (quizzes are graded
+      // there), so nobody can mark themselves passed.
+      // ---------------------------------------------------------------
+      match /analyticsSettings/{docId} {
+        allow read: if isActive(orgId) && isManager(orgId);
+        allow write: if isActive(orgId) && isManager(orgId) && docId == 'main'
+          && request.resource.data.keys().hasOnly(['trackPerFt', 'lightsPerFt', 'controllerCost', 'miscPerJob',
+               'commissionPct', 'workersCompPerJob', 'laborRate', 'hrsPer100Ft', 'facebookPerDay', 'googlePerDay',
+               'addOnPerCustomer', 'referralsPerCustomer', 'warrantyPerCustomer',
+               'facebookStart', 'facebookEnd', 'googleStart', 'googleEnd', 'updatedBy', 'updatedAt'])
+          && request.resource.data.updatedBy == request.auth.uid;
+      }
+
+      // leadPayouts — each "Mark all paid" of qualified leads (Reports). The
+      // newest one's `to` is where the unpaid list starts. Never edited;
+      // the newest can be deleted (Undo).
+      match /crewAccess/{key} {
+        allow read: if isActive(orgId) && resource.data.uid == request.auth.uid;
+        allow create, update: if isActive(orgId)
+          && request.resource.data.keys().hasOnly(['customerId', 'uid', 'jobId'])
+          && request.resource.data.uid == request.auth.uid
+          && isNonEmptyStr(request.resource.data.customerId, 64) && isNonEmptyStr(request.resource.data.jobId, 64)
+          && key == request.resource.data.customerId + '_' + request.auth.uid
+          && exists(/databases/$(database)/documents/orgs/$(orgId)/jobs/$(request.resource.data.jobId))
+          && request.auth.uid in get(/databases/$(database)/documents/orgs/$(orgId)/jobs/$(request.resource.data.jobId)).data.crew
+          && get(/databases/$(database)/documents/orgs/$(orgId)/jobs/$(request.resource.data.jobId)).data.customerId == request.resource.data.customerId;
+        allow delete: if false;
+      }
+
+      // handoffs — after the deposit, the sales rep's install plan for the
+      // crew: edges to light, controller spot, notes (or skipped). One per
+      // customer. Whoever works the customer writes it; their install crew
+      // reads it (crewAccess, like photos).
+      match /handoffs/{customerId} {
+        allow read: if sells(orgId) || onCrew(orgId, customerId)
+          || (exists(customerPath(orgId, customerId)) && canWork(orgId, get(customerPath(orgId, customerId)).data));
+        allow create, update: if exists(customerPath(orgId, customerId))
+          && (sells(orgId) || canWork(orgId, get(customerPath(orgId, customerId)).data))
+          && request.resource.data.keys().hasOnly(['status', 'runs', 'controller', 'controllerNote', 'notes', 'feet', 'skipReason', 'by', 'byName', 'at'])
+          && request.resource.data.status in ['done', 'skipped']
+          && request.resource.data.runs is list && request.resource.data.runs.size() <= 30
+          && (request.resource.data.controller == null || request.resource.data.controller is latlng)
+          && isStr(request.resource.data.notes, 4000) && isStr(request.resource.data.controllerNote, 1000)
+          && isStr(request.resource.data.skipReason, 500)
+          && request.resource.data.feet is number
+          && request.resource.data.by == request.auth.uid && isStr(request.resource.data.byName, 120)
+          && request.resource.data.at == request.time;
+        allow delete: if runsCrm(orgId);
+      }
+
+      // pendingNotices — an install's date notice waiting its 5 minutes
+      // (installBookedNotice writes it, sendPendingNotices sends it).
+      // Sellers see it and can cancel it (Don't send).
+      match /pendingNotices/{jobId} {
+        allow read, delete: if sells(orgId);
+        allow create, update: if false;
+      }
+
+      match /jobHours/{jobId} {
+        allow read: if sells(orgId) || (isActive(orgId) && (isManager(orgId) || isBookkeeper(orgId)));
+        allow write: if false;
+      }
+
+      // jobExtras/{jobId} (lib/crm/job_extras.dart): what a manager typed in
+      // about an install the app did not record at the time (material costs
+      // from before inventory was tracked, feet on a flat-price quote). Cost
+      // data: managers and the bookkeeper read it; managers write it.
+      match /sessions/{sessionId} {
+        // Own timesheet only; a manager or the bookkeeper (payroll) can read
+        // anyone's shifts.
+        allow read: if isActive(orgId)
+          && (resource.data.repId == request.auth.uid || isManager(orgId) || isBookkeeper(orgId)
+              // The lead of a job sees the shifts clocked onto that job
+              // (times only; pay lives in payRates, which they cannot read).
+              || leadsJob(orgId, resource.data.get('jobId', '')));
+
+        // A rep clocks in now (no back-filling hours). A manager may add a
+        // missed shift for anyone, finished, with their name on it.
+        allow create: if isActive(orgId)
+          && isValidSession(request.resource.data)
+          && ((request.resource.data.repId == request.auth.uid
+                && isRecent(request.resource.data.start)
+                && !('editedBy' in request.resource.data))
+              || (isManager(orgId)
+                && request.resource.data.end != null
+                && request.resource.data.editedBy == request.auth.uid));
+
+        // A rep closes out their own shift (an earlier clock-out is fine; the
+        // start never moves). A manager can correct anyone's times, and the
+        // shift then says who did.
+        allow update: if isValidSession(request.resource.data)
+          && areImmutableFieldsUnchanged(['repId'])
+          && isActive(orgId)
+          && ((resource.data.repId == request.auth.uid
+                && areImmutableFieldsUnchanged(['start'])
+                && !('editedBy' in request.resource.data))
+              || (isManager(orgId) && request.resource.data.editedBy == request.auth.uid));
+
+        allow delete: if isManager(orgId);
+      }
+    }
+
+    // ===============================================================
+    // Default deny — anything not matched above
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

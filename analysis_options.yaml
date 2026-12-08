@@ -1,0 +1,7 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    # An iOS build checks Firebase's Swift packages out under build/ios/SourcePackages,
+    # and their own tests would otherwise be analyzed as part of this project.
+    - build/**

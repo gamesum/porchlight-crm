@@ -1,0 +1,184 @@
+{
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "storage": {
+    "rules": "storage.rules"
+  },
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "your-project-id",
+          "appId": "1:000000000000:android:0000000000000000",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "your-project-id",
+          "configurations": {
+            "android": "1:000000000000:android:0000000000000000",
+            "web": "1:000000000000:web:0000000000000000",
+            "ios": "1:000000000000:ios:0000000000000000"
+          }
+        }
+      },
+      "ios": {
+        "default": {
+          "projectId": "your-project-id",
+          "appId": "1:000000000000:ios:0000000000000000",
+          "uploadDebugSymbols": true,
+          "fileOutput": "ios/Runner/GoogleService-Info.plist"
+        }
+      }
+    }
+  },
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "ignore": [
+        "node_modules",
+        ".git",
+        "*.log",
+        "smoke*.mjs",
+        "firestore-debug.log"
+      ]
+    }
+  ],
+  "hosting": {
+    "public": "hosting",
+    "cleanUrls": true,
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "app/**/*.map"
+    ],
+    "rewrites": [
+      {
+        "source": "/api/v1/**",
+        "function": {
+          "functionId": "api",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/api/v1",
+        "function": {
+          "functionId": "api",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/api/mcp/**",
+        "function": {
+          "functionId": "mcp",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/api/cal",
+        "function": {
+          "functionId": "calendarFeed",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/api/quote",
+        "function": {
+          "functionId": "publicQuote",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/api/review",
+        "function": {
+          "functionId": "publicReview",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/api/invoice",
+        "function": {
+          "functionId": "publicInvoice",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/api/customer",
+        "function": {
+          "functionId": "publicCustomer",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/api/pay",
+        "function": {
+          "functionId": "payInvoice",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/u",
+        "function": {
+          "functionId": "unsubscribe",
+          "region": "us-central1"
+        }
+      },
+      {
+        "source": "/app/**",
+        "destination": "/app/index.html"
+      }
+    ],
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          {
+            "key": "X-Frame-Options",
+            "value": "DENY"
+          },
+          {
+            "key": "Content-Security-Policy",
+            "value": "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+          },
+          {
+            "key": "X-Content-Type-Options",
+            "value": "nosniff"
+          },
+          {
+            "key": "Referrer-Policy",
+            "value": "strict-origin-when-cross-origin"
+          },
+          {
+            "key": "Permissions-Policy",
+            "value": "camera=(self), microphone=(self), geolocation=(self), payment=(self)"
+          }
+        ]
+      }
+    ]
+  },
+  "emulators": {
+    "firestore": {
+      "port": 8080
+    },
+    "functions": {
+      "port": 5001
+    },
+    "storage": {
+      "port": 9199
+    },
+    "auth": {
+      "port": 9099
+    },
+    "ui": {
+      "enabled": false
+    },
+    "singleProjectMode": true,
+    "hosting": {
+      "port": 5000
+    }
+  }
+}

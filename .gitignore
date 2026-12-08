@@ -1,0 +1,43 @@
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+build/
+*.iml
+.idea/
+android/local.properties
+ios/Flutter/Generated.xcconfig
+ios/Pods/
+
+# API keys (see *.example files)
+ios/Flutter/Secrets.xcconfig
+
+# Flutter / Dart build leftovers
+.packages
+.pub-cache/
+.pub/
+ios/Flutter/flutter_export_environment.sh
+ios/Flutter/ephemeral/
+ios/.generated/
+
+# Firebase app config (contains an API key; fetch with:
+#   firebase apps:sdkconfig ANDROID <appId> --project your-project-id --out android/app/google-services.json)
+android/app/google-services.json
+ios/Runner/GoogleService-Info.plist
+
+# Firebase CLI deploy cache
+.firebase/
+
+# Web app build, copied in by tool/build_web.sh before a hosting deploy
+hosting/app/
+web/maps.key
+
+# Emulator logs
+*-debug.log
+
+# Play upload service account key: never commit.
+tool/play-upload.json
+
+# Local settings and keys: never commit
+.env
+.env.*
+*service-account*.json

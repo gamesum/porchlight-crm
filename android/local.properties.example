@@ -1,0 +1,2 @@
+# Copy the MAPS_API_KEY line into android/local.properties (untracked).
+MAPS_API_KEY=YOUR_ANDROID_MAPS_KEY

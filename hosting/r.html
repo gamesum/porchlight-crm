@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>How did we do?</title>
+<style>
+  :root { color-scheme: light dark; --brand:#0F2842; --onBrand:#fff; --accent:#0B5CFF; --onAccent:#fff; --ink:#1F2733; --ink2:#4B5563; --muted:#8A94A3; --bg:#F6F7F9; --paper:#fff; --line:#E6E8EC; --bad:#E5484D; --gold:#F5A623; }
+  @media (prefers-color-scheme: dark) { :root { --ink:#E8EAED; --ink2:#AAB2BD; --muted:#8792A2; --bg:#0D1116; --paper:#161B22; --line:#2A313B; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+  main { max-width:520px; margin:0 auto; padding:24px 16px 64px; }
+  .card { background:var(--paper); border:1px solid var(--line); border-radius:18px; overflow:hidden; }
+  .top { background:var(--brand); color:var(--onBrand); padding:22px 24px; display:flex; align-items:center; gap:14px; }
+  .top img { height:48px; max-width:160px; object-fit:contain; background:#fff; border-radius:10px; padding:4px; }
+  .top .name { font-weight:800; font-size:1.2rem; }
+  .body { padding:26px 24px 28px; text-align:center; }
+  h1 { font-size:1.5rem; margin:0 0 6px; }
+  .sub { color:var(--ink2); margin:0 0 18px; }
+  .stars { display:flex; justify-content:center; gap:6px; margin:6px 0 4px; }
+  .star { font-size:3rem; line-height:1; background:none; border:0; padding:2px; cursor:pointer; color:var(--line); }
+  .star.on { color:var(--gold); }
+  .star:disabled { cursor:default; }
+  .ends { display:flex; justify-content:space-between; color:var(--muted); font-size:.8rem; max-width:300px; margin:0 auto; }
+  textarea { width:100%; min-height:130px; margin-top:18px; padding:12px 14px; border:1px solid var(--line); border-radius:12px; background:var(--paper); color:var(--ink); font:inherit; resize:vertical; }
+  .btn { display:block; width:100%; margin-top:12px; padding:14px; border:0; border-radius:12px; background:var(--accent); color:var(--onAccent); font:inherit; font-weight:700; cursor:pointer; }
+  .btn:disabled { opacity:.6; cursor:default; }
+  .err { color:var(--bad); font-weight:600; margin:10px 0 0; }
+  .fine { color:var(--muted); font-size:.85rem; margin-top:14px; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<main><div class="card"><div class="top" id="top"></div><div class="body" id="app"></div></div></main>
+<script>
+const p = new URLSearchParams(location.search);
+const key = { o: p.get('o') || '', id: p.get('id') || '', t: p.get('t') || '' };
+const pre = Number(p.get('s')) || 0;
+const app = document.getElementById('app'), top = document.getElementById('top');
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+// Stand-ins until the server answers: the stars show at once (2026-12-02:
+// the link felt slow, so people were not rating).
+let info = { first: '', company: 'us', phone: '', google: true }, rating = 0, asking = false;
+
+function brand(b) {
+  if (!b) return;
+  const lum = (h) => { const c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const on = (h) => (lum(h) > 0.45 ? '#1F2733' : '#FFFFFF');
+  const s = document.documentElement.style;
+  s.setProperty('--brand', b.primary); s.setProperty('--onBrand', on(b.primary));
+  s.setProperty('--accent', b.accent); s.setProperty('--onAccent', on(b.accent));
+}
+
+async function post(extra) {
+  const r = await fetch('/api/review', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...key, ...extra }) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || 'Something went wrong.');
+  return j;
+}
+
+function starsRow(onPick) {
+  const row = el('div', 'stars');
+  const paint = (n) => row.querySelectorAll('.star').forEach((s, i) => s.classList.toggle('on', i < n));
+  for (let n = 1; n <= 5; n++) {
+    const b = el('button', 'star', '★'); b.type = 'button'; b.setAttribute('aria-label', n + ' star' + (n > 1 ? 's' : ''));
+    b.onmouseenter = () => paint(n); b.onfocus = () => paint(n);
+    b.onclick = () => onPick(n, row);
+    row.append(b);
+  }
+  row.onmouseleave = () => paint(rating);
+  row.paint = paint;
+  return row;
+}
+
+function ask() {
+  asking = true;
+  app.replaceChildren(
+    el('h1', '', (info.first ? info.first + ', how' : 'How') + ' did we do?'),
+    el('p', 'sub', 'Tap a star to rate ' + info.company + '.'),
+  );
+  const row = starsRow(pick);
+  app.append(row);
+  const ends = el('div', 'ends'); ends.append(el('span', '', 'Not great'), el('span', '', 'Loved it')); app.append(ends);
+  row.paint(rating);
+}
+
+/** 5 stars: on to Google. 4 or fewer: ask what we could do better. */
+async function pick(n, row) {
+  asking = false;
+  rating = n; if (row) row.paint(n);
+  if (n === 5) return five();
+  app.replaceChildren(el('h1', '', 'Thanks for telling us'), el('p', 'sub', 'What could we have done better? This goes straight to the owner.'));
+  const r2 = starsRow(pick); app.append(r2); r2.paint(n);
+  const box = el('textarea'); box.placeholder = 'Tell us what happened…'; box.maxLength = 4000;
+  const err = el('p', 'err');
+  const send = el('button', 'btn', 'Send feedback');
+  send.onclick = async () => {
+    send.disabled = true; send.textContent = 'Sending…'; err.textContent = '';
+    try {
+      await post({ rating, feedback: box.value });
+      app.replaceChildren(el('h1', '', 'Thank you'), el('p', 'sub', 'We read every word. Someone from ' + info.company + ' will reach out to make it right.'));
+      if (info.phone) {
+        const call = el('p', 'fine', 'Want to talk now? Call or text ');
+        const a = el('a', '', info.phone); a.href = 'tel:' + String(info.phone).replace(/[^0-9+]/g, ''); call.append(a); app.append(call);
+      }
+    } catch (e) { err.textContent = e.message; send.disabled = false; send.textContent = 'Send feedback'; }
+  };
+  app.append(box, send, err);
+  box.focus();
+}
+
+async function five() {
+  app.replaceChildren(el('h1', '', 'Thank you!'), el('p', 'sub', info.google ? 'Taking you to Google to share it…' : 'That means a lot to our team.'));
+  const s = starsRow(() => {}); s.paint(5); s.querySelectorAll('button').forEach((b) => { b.disabled = true; }); app.append(s);
+  try {
+    const j = await post({ rating: 5 });
+    if (j.go) {
+      location.href = j.go;
+      const a = el('a', 'btn', 'Leave your review on Google'); a.href = j.go; a.style.textDecoration = 'none';
+      app.append(el('p', 'fine', 'Not moving?'), a);
+    }
+  } catch (e) { app.append(el('p', 'err', e.message)); }
+}
+
+// Stars first; the name, logo and colors fill in when they arrive.
+rating = pre >= 1 && pre <= 5 ? pre : 0;
+if (rating) pick(rating); else ask();
+fetch('/api/review?' + new URLSearchParams(key)).then(async (r) => {
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error);
+  info = j; brand(j.brand);
+  document.title = 'How did we do? · ' + j.company;
+  if (j.logoUrl) { const img = el('img'); img.src = j.logoUrl; img.alt = j.company; top.append(img); }
+  top.append(el('div', 'name', j.company));
+  // Still choosing: say their name and ours now that we have them.
+  if (asking) ask();
+}).catch((e) => { app.replaceChildren(el('h1', '', 'Link not found'), el('p', 'sub', e.message || 'Check the link and try again.')); });
+</script>
+</body>
+</html>

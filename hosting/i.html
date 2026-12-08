@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Your Invoice</title>
+<style>
+  :root { color-scheme: light dark; --brand:#0F2842; --onBrand:#fff; --brand2:#EEF2F8; --onBrand2:#1F2733; --accent:#0B5CFF; --onAccent:#fff; --link:#0B5CFF; --ink:#1F2733; --ink2:#4B5563; --muted:#8A94A3; --bg:#F6F7F9; --paper:#fff; --line:#E6E8EC; --blue:#0B5CFF; --navy:#0F2842; --ok:#0A7C66; --due:#B45309; --bad:#E5484D; }
+  @media (prefers-color-scheme: dark) { :root { --ink:#E8EAED; --ink2:#AAB2BD; --muted:#8792A2; --bg:#0D1116; --paper:#161B22; --line:#2A313B; --blue:#5B8CFF; --navy:#9DB4D3; --ok:#2BB596; --due:#F5B04A; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+  main { max-width:780px; margin:0 auto; padding:24px 16px 64px; }
+  .paper { background:var(--paper); border:1px solid var(--line); border-radius:16px; padding:32px; }
+  .paper { overflow:hidden; }
+  .top { display:flex; justify-content:space-between; gap:24px; flex-wrap:wrap; margin:-32px -32px 0; padding:28px 32px; background:var(--brand); color:var(--onBrand); }
+  .top .badge { background:#fff; }
+  .co .logo { display:block; height:60px; max-width:200px; object-fit:contain; margin-bottom:8px; background:#fff; border-radius:10px; padding:4px; }
+  .co .name { font-size:1.35rem; font-weight:800; }
+  .co .meta { opacity:.85; font-size:.9rem; white-space:pre-line; }
+  .title { text-align:right; }
+  .title h1 { margin:0; font-size:2rem; letter-spacing:.12em; }
+  .title .num { opacity:.85; font-weight:600; }
+  .badge { display:inline-block; margin-top:8px; padding:4px 12px; border-radius:999px; font-weight:700; font-size:.85rem; }
+  .paid { background:color-mix(in srgb, var(--ok) 14%, transparent); color:var(--ok); }
+  .owed { background:color-mix(in srgb, var(--due) 16%, transparent); color:var(--due); }
+  .late { background:color-mix(in srgb, var(--bad) 14%, transparent); color:var(--bad); }
+  .blocks { display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-top:24px; }
+  .label { text-transform:uppercase; letter-spacing:.08em; font-size:.72rem; font-weight:700; color:var(--muted); margin-bottom:6px; }
+  .bill { white-space:pre-line; }
+  .details { display:grid; grid-template-columns:auto 1fr; gap:4px 16px; }
+  .details span:nth-child(odd) { color:var(--muted); }
+  .details span:nth-child(even) { text-align:right; font-weight:600; }
+  table { width:100%; border-collapse:collapse; margin-top:28px; }
+  th { text-align:left; font-size:.72rem; letter-spacing:.08em; text-transform:uppercase; background:var(--brand2); color:var(--onBrand2); padding:10px 8px; }
+  th:first-child { border-radius:8px 0 0 8px; } th:last-child { border-radius:0 8px 8px 0; }
+  td { padding:12px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  .r { text-align:right; white-space:nowrap; }
+  td .desc { color:var(--muted); font-size:.85rem; }
+  .totals { margin:16px 0 0 auto; width:min(320px, 100%); }
+  .sum { display:flex; justify-content:space-between; padding:4px 6px; color:var(--ink2); }
+  .sum.big { color:var(--ink); font-weight:800; font-size:1.15rem; border-top:1px solid var(--line); margin-top:6px; padding-top:10px; }
+  .sum.due { background:var(--brand2); color:var(--onBrand2); border:0; border-left:5px solid var(--accent); border-radius:8px; padding:10px 12px; }
+  .msg { color:var(--ink2); white-space:pre-line; margin-top:24px; }
+  .was { color:var(--muted); text-decoration:line-through; font-size:.85rem; }
+  .off { color:var(--ok); font-size:.85rem; font-weight:600; }
+  .note { margin-top:20px; padding:12px 14px; border-radius:12px; background:color-mix(in srgb, var(--ok) 12%, transparent); color:var(--ok); font-weight:600; }
+  .payBox { margin-top:24px; padding:18px; border:1px solid var(--line); border-radius:14px; background:var(--paper); }
+  .pay { display:block; width:100%; padding:15px; border:0; border-radius:12px; background:var(--accent); color:var(--onAccent); font:inherit; font-weight:700; font-size:1.05rem; cursor:pointer; }
+  .pay:disabled { opacity:.6; cursor:default; }
+  .pay.alt { background:transparent; color:var(--ink); border:2px solid var(--line); margin-top:14px; }
+  .fee { color:var(--ink2); font-size:.9rem; margin:0 0 12px; }
+  .full { font-size:1.05rem; margin:22px 0 4px; padding-top:16px; border-top:1px solid var(--line); }
+  .err { color:var(--bad); font-weight:600; margin:8px 0 0; }
+  .how { margin-top:16px; color:var(--ink2); }
+  .tools { display:flex; justify-content:flex-end; margin-bottom:10px; }
+  .tools button { font:inherit; border:1px solid var(--line); background:var(--paper); color:var(--ink); border-radius:10px; padding:6px 12px; cursor:pointer; }
+  .foot { color:var(--muted); font-size:.85rem; text-align:center; margin-top:24px; }
+  a { color:var(--link); }
+  @media (max-width:560px) { .paper { padding:20px; } .top { margin:-20px -20px 0; padding:20px; } .blocks { grid-template-columns:1fr; } .title { text-align:left; } th.hide, td.hide { display:none; } }
+  @media print { * { -webkit-print-color-adjust:exact; print-color-adjust:exact; } body { background:#fff; } main { padding:0; } .paper { border:0; padding:0; } .tools, .payBox, .foot, .note { display:none; } }
+  .card { background:var(--paper); border:1px solid var(--line); border-radius:16px; padding:22px; margin-bottom:16px; }
+  .card.step { border:2px solid var(--accent); }
+  .card h2 { margin:2px 0 4px; font-size:1.3rem; }
+  .kicker { margin:0; color:var(--muted); font-weight:700; font-size:.8rem; letter-spacing:.06em; text-transform:uppercase; }
+  .amount { font-size:2.3rem; font-weight:800; line-height:1.15; margin:2px 0; }
+  .sub { color:var(--ink2); margin:2px 0 14px; }
+  a.pay { display:block; text-align:center; text-decoration:none; margin-top:6px; }
+  .opts { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:14px; }
+  @media (max-width:480px) { .opts { grid-template-columns:1fr; } }
+  .opt { display:flex; flex-direction:column; align-items:flex-start; gap:2px; text-align:left; padding:14px 16px; border:2px solid var(--line); border-radius:14px; background:var(--paper); color:var(--ink); font:inherit; cursor:pointer; }
+  .opt:first-child { border-color:var(--accent); }
+  .opt strong { font-size:1.05rem; }
+  .opt span { color:var(--ink2); font-size:.9rem; }
+  .opt:disabled { opacity:.6; cursor:default; }
+  .other { margin-top:16px; padding-top:14px; border-top:1px solid var(--line); }
+  .other h3 { margin:0 0 8px; font-size:.95rem; }
+  .other .venmo { display:block; text-align:center; text-decoration:none; padding:13px; border-radius:12px; background:#008CFF; color:#fff; font-weight:700; margin-bottom:10px; }
+  .other p { margin:6px 0 0; color:var(--ink2); font-size:.92rem; }
+  .other .checkBtn { display:block; width:100%; padding:13px; border-radius:12px; border:2px solid var(--line); background:var(--paper); color:var(--ink); font:inherit; font-weight:700; cursor:pointer; }
+  .checkHow { margin-top:10px; padding:14px 16px; border:2px solid var(--line); border-radius:12px; }
+  .payee { display:flex; flex-direction:column; gap:2px; padding-bottom:10px; border-bottom:1px solid var(--line); }
+  .payeeLabel { color:var(--muted); font-size:.8rem; font-weight:700; letter-spacing:.06em; text-transform:uppercase; }
+  .payeeName { font-size:1.9rem; letter-spacing:.08em; }
+  .other .warn { color:#B42318; font-weight:700; }
+  .link { display:block; background:none; border:0; padding:0; margin-top:12px; color:var(--link); font:inherit; font-size:.92rem; cursor:pointer; text-align:left; }
+  .fine { color:var(--muted); font-size:.85rem; margin:12px 0 0; }
+  .detailsLabel { margin:8px 4px; }
+  @media print { #next, #pay, .detailsLabel { display:none !important; } }
+  .stars { display:flex; gap:6px; }
+  .star { font-size:2.6rem; line-height:1; color:var(--line); text-decoration:none; }
+  .stars:hover .star { color:#F5A623; } .stars .star:hover ~ .star { color:var(--line); }
+  .thumb { width:44px; height:44px; object-fit:cover; border-radius:8px; float:left; margin-right:10px; }
+</style>
+</head>
+<body><main><div id="next"></div><div id="pay"></div><div class="tools"><button onclick="print()">Print / Save PDF</button></div><div id="app" class="paper"><p>Loading your invoice…</p></div><div id="after"></div></main>
+<script>
+const p = new URLSearchParams(location.search);
+/**
+ * The discount shared out over the lines by price, so each line shows its
+ * part (2026-12-02). Largest remainder: the parts add up to [total] to
+ * the cent. Only lines that cost something take a share.
+ */
+function splitDiscount(amounts, total) {
+  const base = amounts.reduce((s, a) => s + Math.max(0, a), 0);
+  if (total <= 0 || base <= 0) return amounts.map(() => 0);
+  const raw = amounts.map((a) => Math.max(0, a) * Math.min(total, base) / base);
+  const out = raw.map(Math.floor);
+  let left = Math.min(total, base) - out.reduce((s, x) => s + x, 0);
+  raw.map((r, i) => [r - out[i], i]).sort((a, b) => b[0] - a[0]).forEach(([, i]) => { if (left > 0 && out[i] < amounts[i]) { out[i]++; left--; } });
+  return out;
+}
+const money = (c) => (c < 0 ? '−$' : '$') + (Math.abs(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const day = (ms) => new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const qty = (n) => (Math.round(n * 100) / 100).toString();
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function sum(k, v, cls) { const r = el('div', 'sum' + (cls ? ' ' + cls : '')); r.append(el('span', '', k), el('span', '', v)); return r; }
+const app = document.getElementById('app'), after = document.getElementById('after');
+const q = { o: p.get('o') || '', id: p.get('id') || '', t: p.get('t') || '' };
+// ?preview=1: the team checking the page from the app. Not counted as an open, and
+// nothing can be approved or paid from it.
+const preview = p.get('preview') === '1';
+if (preview) {
+  const b = document.createElement('div');
+  b.textContent = 'Preview: the customer has not been told you opened this, and it does not count as their open.';
+  b.style.cssText = 'position:sticky;top:0;z-index:50;background:#111;color:#fff;font:600 14px/1.4 system-ui,sans-serif;padding:10px 16px;text-align:center';
+  document.body.prepend(b);
+}
+const returned = p.get('paid') === '1', returnedBank = p.get('paid') === 'bank';
+let tries = 0;
+
+/** Paints the page in the company colors (primary, secondary, accent). */
+function brand(b) {
+  if (!b) return;
+  const lum = (h) => { const c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const on = (h) => (lum(h) > 0.45 ? '#1F2733' : '#FFFFFF');
+  const s = document.documentElement.style;
+  s.setProperty('--brand', b.primary); s.setProperty('--onBrand', on(b.primary));
+  s.setProperty('--brand2', b.secondary); s.setProperty('--onBrand2', on(b.secondary));
+  s.setProperty('--accent', b.accent); s.setProperty('--onAccent', on(b.accent));
+  // Links in the accent when it reads on white, else the primary.
+  if (!matchMedia('(prefers-color-scheme: dark)').matches) s.setProperty('--link', lum(b.accent) < 0.35 ? b.accent : lum(b.primary) < 0.35 ? b.primary : '#0B5CFF');
+}
+
+/** No-fee ways that are not online checkout: Venmo (when set up) and a check. */
+function otherWays(amt) {
+  const i = current;
+  const box = el('div', 'other');
+  box.append(el('h3', '', 'Other ways to pay, no fee'));
+  if (i.venmo) {
+    const note = 'Invoice ' + i.number + ' ' + i.company;
+    const a = el('a', 'venmo', 'Pay ' + money(amt) + ' with Venmo (@' + i.venmo + ')');
+    a.href = 'https://venmo.com/?' + new URLSearchParams({ txn: 'pay', recipients: i.venmo, amount: (amt / 100).toFixed(2), note });
+    a.target = '_blank'; a.rel = 'noopener';
+    box.append(a);
+  }
+  const chk = el('button', 'checkBtn', 'Write a check');
+  const how = el('div', 'checkHow');
+  how.hidden = true;
+  const pay = el('div', 'payee');
+  pay.append(el('span', 'payeeLabel', 'Pay to the order of'), el('strong', 'payeeName', i.checkPayee || 'Your Company'));
+  how.append(
+    pay,
+    el('p', 'warn', 'Spell it exactly ' + (i.checkPayee || i.company || '') + ', exactly as written.'),
+    el('p', '', 'Amount: ' + money(amt)),
+    el('p', '', 'Memo: ' + i.number),
+    el('p', '', 'Hand it to your installer' + (i.postalAddress ? ' or mail it to ' + i.postalAddress : '') + '. No fee.'),
+  );
+  chk.onclick = () => { how.hidden = !how.hidden; chk.textContent = how.hidden ? 'Write a check' : 'Hide check instructions'; };
+  box.append(chk, how);
+  return box;
+}
+
+let current = null;
+function render(i) {
+  current = i;
+  brand(i.brand);
+  document.title = 'Invoice ' + i.number + ' · ' + i.company;
+  const late = i.balance > 0 && i.dueAt && i.dueAt < Date.now();
+
+  const top = el('div', 'top'), co = el('div', 'co');
+  if (i.logoUrl) { const l = el('img', 'logo'); l.src = i.logoUrl; l.alt = i.company; co.append(l); }
+  co.append(el('div', 'name', i.company),el('div', 'meta', [i.postalAddress, i.phone].filter(Boolean).join('\n')));
+  const title = el('div', 'title');
+  title.append(el('h1', '', 'INVOICE'), el('div', 'num', '#' + i.number));
+  // A bank payment still clearing covers what it covers: no "past due" for it.
+  const pending = i.pending || [];
+  const due = i.due ?? i.balance;
+  const clearing = pending.length > 0 && i.balance > 0;
+  title.append(el('span', 'badge ' + (i.balance === 0 ? 'paid' : clearing ? 'owed' : late ? 'late' : 'owed'),
+    i.balance === 0 ? (/^deposit/i.test(i.title || '') ? 'Deposit paid' : 'Paid') : clearing && due === 0 ? 'Payment clearing' : late ? 'Past due' : money(due) + ' due'));
+  top.append(co, title);
+
+  const blocks = el('div', 'blocks'), bill = el('div'), det = el('div');
+  bill.append(el('div', 'label', 'Bill to'));
+  const b = i.billTo || { name: i.customerName };
+  bill.append(el('div', 'bill', [b.name, b.address, b.city, b.email, b.phone].filter(Boolean).join('\n')));
+  det.append(el('div', 'label', 'Details'));
+  const d = el('div', 'details');
+  const pairs = [['Invoice #', i.number]];
+  if (i.issuedAt) pairs.push(['Issued', day(i.issuedAt)]);
+  if (i.dueAt && i.balance > 0) pairs.push(['Due', day(i.dueAt)]);
+  if (i.paidAt && i.balance === 0) pairs.push(['Paid', day(i.paidAt)]);
+  if (i.title) pairs.push(['For', i.title]);
+  pairs.push(['Balance', money(i.balance)]);
+  pairs.forEach(([k, v]) => d.append(el('span', '', k), el('span', '', v)));
+  det.append(d);
+  blocks.append(bill, det);
+
+  // The discount shared out over the lines, so each line shows its part.
+  const amounts = i.lines.map((l) => Math.round(l.qty * l.rate));
+  const shares = splitDiscount(amounts, i.discount || 0);
+  const t = el('table'), head = el('tr');
+  [['Item', ''], ['Qty', 'r hide'], ['Rate', 'r hide'], ['Amount', 'r']].forEach(([h, c]) => head.append(el('th', c, h)));
+  t.append(head);
+  i.lines.forEach((l, n) => {
+    const tr = el('tr'), what = el('td');
+    if (l.image) { const im = el('img', 'thumb'); im.src = l.image; im.alt = l.name; im.loading = 'lazy'; what.append(im); }
+    what.append(el('div', '', l.name));
+    if (l.description) what.append(el('div', 'desc', l.description));
+    tr.append(what,
+      el('td', 'r hide', l.unit === 'flat' ? '1' : qty(l.qty) + (l.unit === 'ft' ? ' ft' : '')),
+      el('td', 'r hide', l.unit === 'flat' ? '' : money(l.rate)),
+      amountCell(amounts[n], shares[n]));
+    t.append(tr);
+  });
+
+  function amountCell(a, off) {
+    const td = el('td', 'r');
+    if (off > 0) td.append(el('div', 'was', money(a)), el('div', 'off', '−' + money(off)), el('div', '', money(a - off)));
+    else td.textContent = money(a);
+    return td;
+  }
+  const tot = el('div', 'totals');
+  tot.append(sum('Subtotal', money(i.subtotal)));
+  if (i.discount > 0) tot.append(sum('Discount', '−' + money(i.discount)));
+  if (i.taxPct > 0) tot.append(sum('Tax (' + i.taxPct + '%)', money(i.total - Math.max(0, i.subtotal - i.discount))));
+  tot.append(sum('Total', money(i.total), 'big'));
+  i.payments.forEach((x) => tot.append(x.amount < 0
+    ? sum('Refunded' + (x.at ? ' ' + day(x.at) : ''), '+' + money(-x.amount))
+    : sum('Paid' + (x.at ? ' ' + day(x.at) : ''), '−' + money(x.amount))));
+  pending.forEach((x) => tot.append(sum('Bank payment clearing' + (x.at ? ', sent ' + day(x.at) : ''), '−' + money(x.amount))));
+  tot.append(sum('Balance due', money(due), 'big due'));
+
+  app.replaceChildren(top, blocks, t, tot);
+  if (i.message) app.append(el('p', 'msg', i.message));
+  if (i.invoiceNote) app.append(el('p', 'msg', i.invoiceNote));
+
+  after.replaceChildren();
+  const legal = el('p', 'foot');
+  [['Terms of Sale', '/sale-terms'], ['Privacy Policy', '/privacy']].forEach(([tx, h], n) => {
+    if (n) legal.append(el('span', '', ' · '));
+    const l = el('a', '', tx); l.href = h; l.target = '_blank'; l.rel = 'noopener'; legal.append(l);
+  });
+  after.append(legal);
+
+  // ---- On top: what to do next. Paying, or (once paid) signing the agreement.
+  const next = document.getElementById('next'); next.replaceChildren();
+  const thanks = returned || returnedBank || i.paid > 0 || pending.length > 0;
+  if (i.agreement && !i.agreement.signed && thanks) {
+    const c = el('section', 'card step');
+    c.append(el('p', 'kicker', returnedBank || (clearing && !i.paid) ? 'Thank you! Your bank payment is on its way.' : 'Thank you! Payment received.'));
+    c.append(el('h2', '', 'One last step: sign your agreement'));
+    c.append(el('p', 'sub', 'It is filled in with your project. Read it, tick one box and sign. About 3 minutes.'));
+    const a = el('a', 'pay', 'Review and sign'); a.href = i.agreement.link; c.append(a);
+    next.append(c);
+  } else if (i.agreement && i.agreement.signed && thanks && due === 0 && i.balance > 0) {
+    next.append(el('p', 'note', 'You are all set: your payment is on its way and your agreement is signed. We will be in touch to schedule your install.'));
+  } else if (returned && i.balance > 0) {
+    next.append(el('p', 'note', 'Thank you! Your card payment is processing. This page updates in a moment.'));
+  } else if ((returnedBank || clearing) && i.balance > 0) {
+    next.append(el('p', 'note', 'Thank you! Your bank payment is on its way. It clears in up to 4 business days.'));
+  }
+  // Paid in full: how did we do? A star opens the rating page with it picked.
+  if (i.review && !i.review.rated && !preview) {
+    const c = el('section', 'card step');
+    c.append(el('p', 'kicker', 'Thank you! Paid in full.'));
+    c.append(el('h2', '', 'How did we do?'));
+    c.append(el('p', 'sub', 'Tap a star. It takes a few seconds.'));
+    const row = el('div', 'stars');
+    for (let n = 1; n <= 5; n++) {
+      const a = el('a', 'star', '★'); a.href = i.review.link + '&s=' + n; a.setAttribute('aria-label', n + ' star' + (n > 1 ? 's' : ''));
+      row.append(a);
+    }
+    c.append(row);
+    next.append(c);
+  }
+
+  const payTop = document.getElementById('pay'); payTop.replaceChildren();
+  if (i.canPay) {
+    const box = el('section', 'card');
+    let full = false;
+    const err = el('p', 'err');
+    const draw = () => {
+      box.replaceChildren();
+      const amt = full ? i.fullAmount : due;
+      const fee = Math.round(amt * (i.cardFeePct || 0) / 100);
+      box.append(el('p', 'kicker', full ? 'Whole job' : (late ? 'Past due' : 'Amount due')));
+      box.append(el('div', 'amount', money(amt)));
+      if (!full && i.dueAt) box.append(el('p', 'sub', (late ? 'Was due ' : 'Due ') + day(i.dueAt)));
+      const opts = el('div', 'opts');
+      const opt = (title, sub, method) => {
+        const b = el('button', 'opt');
+        b.append(el('strong', '', title), el('span', '', sub));
+        b.onclick = async () => {
+          if (preview) return void alert('This is a preview. The customer pays from their own link.');
+          opts.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+          b.querySelector('span').textContent = 'Opening secure checkout…'; err.textContent = '';
+          try {
+            const r = await fetch('/api/pay', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...q, method, full }) });
+            const j = await r.json();
+            if (!r.ok || !j.url) throw new Error(j.error || 'Could not start the payment.');
+            location.href = j.url;
+          } catch (e) { const m = e.message; draw(); err.textContent = m; }
+        };
+        return b;
+      };
+      opts.append(
+        opt('Bank transfer', 'No fee · ' + money(amt), 'bank'),
+        opt('Card', fee > 0 ? money(amt + fee) + ' with ' + i.cardFeePct + '% card fee' : money(amt) + ' · monthly payments available', 'card'),
+      );
+      box.append(opts, err);
+      box.append(otherWays(amt));
+      if (i.fullAmount > due) {
+        const sw = el('button', 'link', full ? 'Pay just the deposit (' + money(due) + ')' : 'Or pay the whole job now (' + money(i.fullAmount) + '), so there is no second bill');
+        sw.onclick = () => { full = !full; draw(); };
+        box.append(sw);
+      }
+      const fine = el('p', 'fine', 'Secure checkout by Stripe. Check or cash? Call or text ');
+      const a = el('a', '', i.phone); a.href = 'tel:' + i.phone.replace(/[^0-9+]/g, ''); fine.append(a);
+      box.append(fine);
+    };
+    draw();
+    payTop.append(box);
+  } else if (i.balance > 0 && !clearing) {
+    const fine = el('p', 'fine', 'To pay by card, check or cash, call or text ');
+    const a = el('a', '', i.phone); a.href = 'tel:' + i.phone.replace(/[^0-9+]/g, ''); fine.append(a);
+    payTop.append(fine);
+    if (i.status === 'sent') payTop.append(otherWays(due));
+  }
+  document.querySelectorAll('.detailsLabel').forEach((x) => x.remove());
+  if (i.canPay || next.childElementCount) app.before(el('p', 'label detailsLabel', 'Invoice details'));
+  // Back from Stripe: the webhook may land a second or two after the redirect.
+  const waitAgreement = i.hasQuote && !i.agreement && (returned || returnedBank || i.paid > 0 || pending.length > 0);
+  if (((returned && i.balance > 0) || waitAgreement) && tries < 10) { tries++; setTimeout(load, 2000); }
+}
+
+function load() {
+  fetch('/api/invoice?' + new URLSearchParams({ ...q, ...(returned ? { paid: '1' } : {}), ...(preview ? { preview: '1' } : {}) }))
+    .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; })
+    .then(render)
+    .catch((e) => app.replaceChildren(el('h1', '', 'Invoice not found'), el('p', 'msg', e.message || 'Check the link and try again.')));
+}
+load();
+</script>
+</body>
+</html>

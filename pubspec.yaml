@@ -1,0 +1,75 @@
+name: porchlight
+description: "Porchlight: a free, open-source CRM for service businesses."
+publish_to: 'none'
+version: 1.0.34+35
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  google_maps_flutter: ^2.10.0
+  geolocator: ^13.0.1
+  geocoding: ^5.0.0
+  shared_preferences: ^2.3.2
+  url_launcher: ^6.3.0
+  intl: ^0.19.0
+  share_plus: ^10.1.0
+  path_provider: ^2.1.4
+  google_fonts: ^6.2.1
+  firebase_core: ^4.15.0
+  firebase_auth: ^6.7.0
+  cloud_firestore: ^6.10.0
+  google_sign_in: ^7.2.0
+  http: ^1.6.0
+  firebase_messaging: ^16.7.0
+  firebase_storage: ^13.6.0
+  image_picker: ^1.2.3
+  package_info_plus: ^9.0.1
+  firebase_crashlytics: ^5.4.0
+  cloud_functions: ^6.5.0
+  file_picker: ^11.0.3
+  archive: ^4.0.0
+  geocoding_platform_interface: 5.0.0
+  firebase_app_check: ^0.4.8
+  pdf: ^3.13.1
+  printing: ^5.15.1
+  web: 1.1.1
+  video_player: ^2.14.1
+  video_compress: ^3.1.4
+  image: ^4.10.1
+  speech_to_text: ^7.5.0
+  fl_chart: ^1.3.1
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.14.1
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/brand/
+    - assets/legal/
+    - assets/fonts/
+
+# Run once after `flutter pub get`:  dart run flutter_launcher_icons
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: assets/brand/app_icon.png
+  remove_alpha_ios: true
+  adaptive_icon_background: "#FFFFFF"
+  adaptive_icon_foreground: assets/brand/app_icon_foreground.png
+  web:
+    generate: true
+    image_path: assets/brand/app_icon.png
+    background_color: "#FFFFFF"
+    theme_color: "#0B5CFF"
+
+# Workaround: path_provider_foundation 2.6.0 pulls package:objective_c, whose native-asset
+# build hook fails when the Flutter SDK lives under a path containing a space (e.g. C:\Program Files\flutter). 2.5.1 is the last version with no hook. Remove this
+# override once the SDK moves to a space-free path.
+dependency_overrides:
+  path_provider_foundation: 2.5.1

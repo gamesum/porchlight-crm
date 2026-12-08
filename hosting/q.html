@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Your Quote</title>
+<style>
+  :root { color-scheme: light dark; --brand:#0F2842; --onBrand:#fff; --brand2:#EEF2F8; --onBrand2:#1F2733; --accent:#0B5CFF; --onAccent:#fff; --link:#0B5CFF; --ink:#1F2733; --ink2:#4B5563; --muted:#8A94A3; --bg:#fff; --card:#fff; --line:#E6E8EC; --blue:#0B5CFF; --ok:#0A7C66; --bad:#E5484D; }
+  @media (prefers-color-scheme: dark) { :root { --ink:#E8EAED; --ink2:#AAB2BD; --muted:#8792A2; --bg:#12161C; --card:#181D25; --line:#2A313B; --blue:#5B8CFF; --ok:#2BB596; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+  main { max-width:1080px; margin:0 auto; padding:28px 16px 64px; }
+  h1 { font-size:1.7rem; margin:0; }
+  .band { background:var(--brand); color:var(--onBrand); border-radius:16px; padding:22px 24px; }
+  .band .sub { color:inherit; opacity:.85; }
+  .band .logo { background:#fff; border-radius:10px; padding:4px; }
+  .logo { display:block; height:64px; max-width:220px; object-fit:contain; margin:0 0 10px; }
+  .sub { color:var(--muted); font-size:.92rem; margin:4px 0 0; }
+  .cover { display:block; width:100%; max-width:600px; margin:18px auto 0; border-radius:14px; overflow:hidden; background:var(--line); }
+  .cover img { display:block; width:100%; height:auto; max-height:380px; object-fit:cover; }
+  .msg { color:var(--ink2); margin:16px 0 0; white-space:pre-line; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:16px; margin-top:24px; }
+  .opt { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:18px; display:flex; flex-direction:column; }
+  .opt.chosen { border:2px solid var(--accent); }
+  .groupHead { grid-column:1 / -1; margin:8px 0 -6px; font-size:1.05rem; letter-spacing:.02em; }
+  .groupHead small { display:block; font-weight:400; color:var(--muted, #6b7280); font-size:.85rem; }
+  .opt h2 { font-size:1.25rem; margin:0 0 4px; }
+  .note { color:var(--ink2); font-size:.92rem; margin:0 0 8px; }
+  .line { display:flex; gap:12px; padding:8px 0; border-bottom:1px solid var(--line); }
+  .line .what { flex:1; }
+  .line .name { font-weight:600; }
+  .line .desc, .line .math { color:var(--muted); font-size:.85rem; }
+  .line .price { text-align:right; white-space:nowrap; }
+  .line .was { color:var(--muted); text-decoration:line-through; font-size:.85rem; }
+  .line .off { color:var(--ok); font-size:.85rem; font-weight:600; }
+  .sum { display:flex; justify-content:space-between; padding:3px 0; color:var(--ink2); }
+  .sum.total { color:var(--ink); font-weight:700; font-size:1.15rem; padding-top:10px; }
+  .sum.save { color:var(--ok); font-weight:600; }
+  .spacer { flex:1; }
+  button { font:inherit; font-weight:600; border:0; border-radius:12px; padding:13px 16px; cursor:pointer; width:100%; margin-top:14px; background:var(--accent); color:var(--onAccent); }
+  button:disabled { opacity:.5; cursor:default; }
+  .badge { display:inline-block; padding:4px 10px; border-radius:999px; font-weight:700; font-size:.85rem; background:color-mix(in srgb, var(--ok) 14%, transparent); color:var(--ok); }
+  dialog { border:0; border-radius:16px; padding:22px; max-width:420px; width:calc(100% - 32px); background:var(--card); color:var(--ink); }
+  dialog::backdrop { background:rgba(0,0,0,.45); }
+  input[type=text] { font:inherit; width:100%; padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--ink); margin-top:8px; }
+  label.agree { display:flex; gap:10px; align-items:flex-start; margin-top:14px; font-size:.9rem; color:var(--ink2); }
+  .ghost { background:transparent; color:var(--ink2); }
+  .err { color:var(--bad); margin-top:10px; }
+  .photos { display:grid; grid-template-columns:repeat(auto-fill, minmax(96px, 1fr)); gap:8px; margin:6px 0 10px; }
+  .photos a { display:block; aspect-ratio:1; border-radius:10px; overflow:hidden; background:var(--line); }
+  .photos img { width:100%; height:100%; object-fit:cover; display:block; }
+  .addons { margin-top:20px; background:var(--card); border:1px solid var(--line); border-radius:16px; padding:18px; }
+  .addons h2 { font-size:1.15rem; margin:0 0 2px; }
+  .addon { display:flex; gap:12px; align-items:flex-start; padding:10px 0; border-bottom:1px solid var(--line); cursor:pointer; }
+  .addon:last-child { border-bottom:0; }
+  .addon input { width:20px; height:20px; margin-top:2px; accent-color:var(--blue); flex:none; }
+  .addon .what { flex:1; }
+  .addon .name { font-weight:600; }
+  .addon .desc { color:var(--muted); font-size:.85rem; }
+  .tick { color:var(--ok); font-weight:700; margin-right:6px; }
+  .cancel { font-size:.88rem; color:var(--ink); margin:14px 0 0; }
+  .notice { margin-top:28px; border:2px solid var(--ink); border-radius:12px; padding:18px 20px; font-size:.92rem; }
+  .notice h2 { font-size:1.05rem; margin:0 0 8px; letter-spacing:.02em; }
+  .notice p { margin:0 0 10px; }
+  details.notice { border:1px solid var(--line); padding:10px 14px; }
+  details.notice summary { cursor:pointer; color:var(--muted); font-size:.85rem; }
+  details.notice[open] summary { margin-bottom:10px; }
+  .notice .sig { margin-top:18px; color:var(--ink2); }
+  @media print { button, dialog, footer, .addons input { display:none !important; } }
+  footer { margin-top:40px; color:var(--muted); font-size:.85rem; text-align:center; }
+  footer a, .msg a, .notice a { color:var(--link); }
+  .thumb { width:48px; height:48px; object-fit:cover; border-radius:8px; display:block; }
+  .keep { display:flex; gap:10px; align-items:center; margin-top:12px; padding:12px 14px; border:1.5px solid var(--line); border-radius:12px; font-weight:700; cursor:pointer; }
+  .keep input { width:22px; height:22px; accent-color:var(--accent); }
+  .opt.off { opacity:.55; }
+  .mine { margin-top:18px; padding:16px; border:2px solid var(--accent); border-radius:16px; }
+  .mine h2 { margin:0 0 8px; font-size:1.15rem; }
+  .payDeposit { display:inline-block; margin-top:12px; padding:12px 18px; border-radius:12px; background:var(--accent); color:var(--onAccent); font-weight:700; text-decoration:none; }
+</style>
+</head>
+<body><main>
+<div id="app"><p class="sub">Loading your quote…</p></div>
+<dialog id="dlg">
+  <h2 id="dlgTitle" style="margin:0 0 4px;font-size:1.2rem"></h2>
+  <p id="dlgAmt" class="sub"></p>
+  <input id="sig" type="text" autocomplete="name" placeholder="Type your full name">
+  <p class="cancel" id="cancelNote"><strong>You, the buyer, may cancel this transaction at any time prior to midnight of the third business day after the date of this transaction. See the notice of cancellation form for an explanation of this right.</strong></p>
+  <label class="agree"><input id="agree" type="checkbox"> <span>I approve what is shown and its price, and agree to the <a href="/sale-terms" target="_blank" rel="noopener">Terms of Sale</a>. I agree to sign and receive this agreement and its notices electronically, and typing my name counts as my signature.</span></label>
+  <div id="dlgErr" class="err"></div>
+  <button id="ok" disabled>Approve</button>
+  <button class="ghost" id="cancel">Cancel</button>
+</dialog>
+<footer id="foot"></footer>
+</main>
+<script>
+const p = new URLSearchParams(location.search);
+const key = { o: p.get('o') || '', id: p.get('id') || '', t: p.get('t') || '' };
+// ?preview=1: the team checking the page from the app. Not counted as an open, and
+// nothing can be approved or paid from it.
+const preview = p.get('preview') === '1';
+if (preview) {
+  const b = document.createElement('div');
+  b.textContent = 'Preview: the customer has not been told you opened this, and it does not count as their open.';
+  b.style.cssText = 'position:sticky;top:0;z-index:50;background:#111;color:#fff;font:600 14px/1.4 system-ui,sans-serif;padding:10px 16px;text-align:center';
+  document.body.prepend(b);
+}
+const $ = (s) => document.querySelector(s);
+const money = (c) => '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const day = (ms) => new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function thumb(u, alt) { const a = el('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener'; const i = el('img', 'thumb'); i.src = u; i.alt = alt; i.loading = 'lazy'; a.append(i); return a; }
+function sum(k, v, cls) { const r = el('div', 'sum' + (cls ? ' ' + cls : '')); r.append(el('span', '', k), el('span', '', v)); return r; }
+let quote, picking = -1;
+
+/** Paints the page in the company colors (primary, secondary, accent). */
+function brand(b) {
+  if (!b) return;
+  const lum = (h) => { const c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const on = (h) => (lum(h) > 0.45 ? '#1F2733' : '#FFFFFF');
+  const s = document.documentElement.style;
+  s.setProperty('--brand', b.primary); s.setProperty('--onBrand', on(b.primary));
+  s.setProperty('--brand2', b.secondary); s.setProperty('--onBrand2', on(b.secondary));
+  s.setProperty('--accent', b.accent); s.setProperty('--onAccent', on(b.accent));
+  // Links in the accent when it reads on white, else the primary.
+  if (!matchMedia('(prefers-color-scheme: dark)').matches) s.setProperty('--link', lum(b.accent) < 0.35 ? b.accent : lum(b.primary) < 0.35 ? b.primary : '#0B5CFF');
+}
+const ticked = new Set();
+// List quotes: the options the customer is keeping. All of them to start.
+const keep = new Set();
+let keepReady = false;
+const isList = () => quote && quote.mode === 'list';
+
+/**
+ * Cents off [o]: its own discount, the quote's percent, and (on the whole
+ * purchase only) the quote's flat amount. Same as discountOf() in functions/index.js.
+ */
+function discountOf(o, whole) {
+  const own = o.own || 0, after = Math.max(0, o.subtotal - own);
+  const pct = Math.round(after * (quote.discountPct || 0) / 100);
+  const flat = whole ? (quote.discountAmount || 0) : 0;
+  return own + Math.min(after, pct + flat);
+}
+/** Same math as optionTotals() in functions/index.js, with the ticked add-ons. */
+function totals(o, whole = !isList()) {
+  const extras = [...ticked].reduce((s, i) => s + quote.addons[i].total, 0);
+  const discount = discountOf(o, whole);
+  const taxable = Math.max(0, o.subtotal - discount) + extras;
+  const tax = Math.round(taxable * quote.taxPct / 100), total = taxable + tax;
+  const deposit = quote.depositAmount > 0 ? Math.min(total, quote.depositAmount) : Math.round(total * quote.depositPct / 100);
+  return { tax, total, deposit, extras, discount };
+}
+/**
+ * The discount shared out over the lines by price, so each line shows its
+ * part (2026-12-02). Largest remainder: the parts add up to [total] to
+ * the cent. Only lines that cost something take a share.
+ */
+function splitDiscount(amounts, total) {
+  const base = amounts.reduce((s, a) => s + Math.max(0, a), 0);
+  if (total <= 0 || base <= 0) return amounts.map(() => 0);
+  const raw = amounts.map((a) => Math.max(0, a) * Math.min(total, base) / base);
+  const out = raw.map(Math.floor);
+  let left = Math.min(total, base) - out.reduce((s, x) => s + x, 0);
+  raw.map((r, i) => [r - out[i], i]).sort((a, b) => b[0] - a[0]).forEach(([, i]) => { if (left > 0 && out[i] < amounts[i]) { out[i]++; left--; } });
+  return out;
+}
+const discLabel = () => quote.discountLabel || 'Discount';
+/** Subtotal and discount rows, when there is a discount, so the customer sees what they save. */
+function discountRows(box, o, t) {
+  if (t.discount <= 0) return;
+  box.append(sum('Price', money(o.subtotal)));
+  box.append(sum(discLabel(), '−' + money(t.discount), 'save'));
+}
+const hasDeposit = () => quote.depositAmount > 0 || quote.depositPct > 0;
+const depLabel = () => quote.depositAmount > 0 ? 'Deposit due to schedule' : 'Deposit due to schedule (' + quote.depositPct + '%)';
+
+/** The kept options as one, like boughtOption() in functions/index.js. */
+function combined(ids) {
+  const os = [...ids].sort((a, b) => a - b).map((i) => quote.options[i]);
+  return { name: os.map((o) => o.name).join(' + '), subtotal: os.reduce((t, o) => t + o.subtotal, 0), own: os.reduce((t, o) => t + (o.own || 0), 0) };
+}
+
+/** "Front upper" under Front: "Upper". Same as QuoteOption.partName. */
+function partName(o) {
+  const n = String(o.name || ''), g = String(o.group || '');
+  if (!g || !n.toLowerCase().startsWith(g.toLowerCase())) return n;
+  const rest = n.slice(g.length).replace(/^[\s:,\-–]+/, '');
+  return rest ? rest[0].toUpperCase() + rest.slice(1) : n;
+}
+
+function render(q) {
+  quote = q;
+  const open = q.status === 'draft' || q.status === 'sent';
+  if (!open) { ticked.clear(); (q.picked || []).forEach((i) => ticked.add(i)); }
+  if (isList() && !open) { keep.clear(); (q.kept || []).forEach((i) => keep.add(i)); }
+  if (isList() && open && !keepReady) { q.options.forEach((o, i) => { if (o.lines.length) keep.add(i); }); keepReady = true; }
+  document.title = 'Quote ' + q.number + ' · ' + q.company;
+  const app = $('#app'); app.replaceChildren();
+  brand(q.brand);
+  const band = el('div', 'band'); app.append(band);
+  if (q.logoUrl) { const l = el('img', 'logo'); l.src = q.logoUrl; l.alt = q.company; band.append(l); }
+  band.append(el('h1', '', q.company));
+  const bits = ['Quote ' + q.number];
+  if (q.customerName) bits.push('for ' + q.customerName);
+  if (q.validUntil && q.status !== 'approved') bits.push('valid until ' + day(q.validUntil));
+  band.append(el('p', 'sub', bits.join(' · ')));
+  // Their home with the lights rendered, large at the top center. Tap for full size.
+  if (q.coverUrl) {
+    const a = el('a', 'cover'); a.href = q.coverUrl; a.target = '_blank'; a.rel = 'noopener';
+    const img = el('img'); img.src = q.coverUrl; img.alt = 'Your home with the lights'; a.append(img); app.append(a);
+  }
+  if (q.status === 'approved') {
+    const b = el('p', ''); b.append(el('span', 'badge', 'Approved' + (q.signedName ? ' by ' + q.signedName : '') + (q.approvedAt ? ' on ' + day(q.approvedAt) : '')));
+    if (q.depositLink) {
+      const pay = el('a', 'payDeposit', 'Pay your deposit online →'); pay.href = q.depositLink;
+      b.append(el('br'), pay);
+    }
+    app.append(b);
+  } else if (isList() && q.options.length > 1) {
+    app.append(el('p', 'msg', 'Keep the options you want, untick any you do not, and approve below.'));
+  } else if (q.options.length > 1) {
+    app.append(el('p', 'msg', 'Choose the option that fits your home and approve it below.'));
+  }
+  if (q.message) app.append(el('p', 'msg', q.message));
+  // A flat discount comes off the whole purchase, so the option cards don't show it.
+  if (isList() && q.discountAmount > 0 && q.options.length > 1) {
+    app.append(el('p', 'msg', discLabel() + ': ' + money(q.discountAmount) + ' off your total, shown below the options.'));
+  }
+  const grid = el('div', 'grid');
+  q.options.forEach((o, i) => {
+    if (q.status === 'approved' && (isList() ? !keep.has(i) : i !== q.chosen)) return;
+    // Parts of one area ("Front": upper, lower) under one heading.
+    const prev = i > 0 ? q.options[i - 1] : null;
+    if (o.group && (!prev || prev.group !== o.group)) {
+      const h = el('h3', 'groupHead', o.group);
+      if (isList() && open) h.append(el('small', '', 'Keep one part or both.'));
+      grid.append(h);
+    }
+    const card = el('section', 'opt' + (!isList() && i === q.chosen ? ' chosen' : '') + (isList() && open && !keep.has(i) ? ' off' : ''));
+    card.append(el('h2', '', o.group ? partName(o) : o.name));
+    if (o.note) card.append(el('p', 'note', o.note));
+    if (o.photos && o.photos.length) {
+      const ph = el('div', 'photos');
+      o.photos.forEach((u, n) => {
+        const a = el('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener';
+        const img = el('img'); img.src = u; img.loading = 'lazy'; img.alt = o.name + ' photo ' + (n + 1);
+        a.append(img); ph.append(a);
+      });
+      card.append(ph);
+    }
+    const t = totals(o);
+    const amounts = o.lines.map((l) => Math.round(l.qty * l.rate));
+    const shares = splitDiscount(amounts, t.discount);
+    o.lines.forEach((l, n) => {
+      const row = el('div', 'line'), what = el('div', 'what');
+      what.append(el('div', 'name', l.name));
+      if (l.description) what.append(el('div', 'desc', l.description));
+      if (l.unit !== 'flat') what.append(el('div', 'math', l.qty + (l.unit === 'ft' ? ' ft' : '') + ' × ' + money(l.rate)));
+      if (l.image) row.append(thumb(l.image, l.name));
+      // With a discount: the price struck through, what is off it, and what it comes to.
+      const price = el('div', 'price');
+      if (shares[n] > 0) {
+        price.append(el('div', 'was', money(amounts[n])), el('div', 'off', '−' + money(shares[n])), el('div', '', money(amounts[n] - shares[n])));
+      } else {
+        price.append(el('div', '', money(amounts[n])));
+      }
+      row.append(what, price);
+      card.append(row);
+    });
+    card.append(el('div', 'spacer'));
+    discountRows(card, o, t);
+    if (t.extras > 0) card.append(sum('Add-ons', money(t.extras)));
+    if (q.taxPct > 0) card.append(sum('Tax (' + q.taxPct + '%)', money(t.tax)));
+    card.append(sum('Total', money(t.total), 'total'));
+    if (hasDeposit() && !isList()) card.append(sum(depLabel(), money(t.deposit)));
+    if (isList() && open && o.lines.length) {
+      const lab = el('label', 'keep'), cb = el('input');
+      cb.type = 'checkbox'; cb.checked = keep.has(i);
+      cb.onchange = () => { cb.checked ? keep.add(i) : keep.delete(i); render(quote); };
+      lab.append(cb, el('span', '', 'Keep this option'));
+      card.append(lab);
+    } else if (!isList() && open) {
+      const btn = el('button', '', q.options.length > 1 ? 'Choose ' + o.name : 'Approve quote');
+      btn.onclick = () => openDialog(i);
+      card.append(btn);
+    }
+    grid.append(card);
+  });
+  app.append(grid);
+  if (isList() && keep.size) {
+    const c = combined(keep), t = totals(c, true);
+    const box = el('section', 'mine');
+    box.append(el('h2', '', open ? 'Your total' : 'What you approved'));
+    box.append(el('p', 'note', c.name));
+    discountRows(box, c, t);
+    if (q.taxPct > 0) box.append(sum('Tax (' + q.taxPct + '%)', money(t.tax)));
+    box.append(sum('Total', money(t.total), 'total'));
+    if (hasDeposit()) box.append(sum(depLabel(), money(t.deposit)));
+    if (open) {
+      const btn = el('button', '', 'Approve');
+      btn.onclick = () => openDialog(-1);
+      box.append(btn);
+    }
+    app.append(box);
+  } else if (isList() && open) {
+    app.append(el('p', 'msg', 'Tick at least one option to approve.'));
+  }
+  const shown = (q.addons || []).map((a, i) => [a, i]).filter(([, i]) => open || ticked.has(i));
+  if (shown.length) {
+    const box = el('section', 'addons');
+    box.append(el('h2', '', open ? 'Optional add-ons' : 'Add-ons'));
+    if (open) box.append(el('p', 'note', 'Tick any you want. They are added to whichever option you choose.'));
+    shown.forEach(([a, i]) => {
+      const row = el(open ? 'label' : 'div', 'addon'), what = el('div', 'what');
+      if (open) {
+        const cb = el('input'); cb.type = 'checkbox'; cb.checked = ticked.has(i);
+        cb.onchange = () => { cb.checked ? ticked.add(i) : ticked.delete(i); render(quote); };
+        row.append(cb);
+      } else {
+        what.append(el('span', 'tick', '✓'));
+      }
+      const n = el('span', 'name', a.name); what.append(n);
+      if (a.description) what.append(el('div', 'desc', a.description));
+      if (a.unit !== 'flat') what.append(el('div', 'desc', a.qty + (a.unit === 'ft' ? ' ft' : '') + ' × ' + money(a.rate)));
+      row.append(what, el('div', '', '+ ' + money(a.total)));
+      box.append(row);
+    });
+    app.append(box);
+  }
+  if (q.status === 'declined') app.append(el('p', 'msg', 'This quote is closed. Call us for an updated one.'));
+  if (q.status === 'approved' && q.cancelBy) app.append(notice(q));
+  if (q.financingUrl && (q.status === 'draft' || q.status === 'sent')) {
+    const fin = el('p', 'msg');
+    fin.append(el('span', '', 'Want to spread out the cost? '));
+    const fa = el('a', '', 'Apply for financing'); fa.href = q.financingUrl; fa.target = '_blank'; fa.rel = 'noopener';
+    fin.append(fa, el('span', '', ' (takes a few minutes, no effect on this quote).'));
+    app.append(fin);
+  }
+  const f = $('#foot'); f.replaceChildren();
+  f.append(el('span', '', 'Questions? Call or text '));
+  const a = el('a', '', q.phone); a.href = 'tel:' + q.phone.replace(/[^0-9+]/g, ''); f.append(a);
+  f.append(el('br'));
+  [['Terms of Sale', '/sale-terms'], ['Privacy Policy', '/privacy']].forEach(([t, h], n) => {
+    if (n) f.append(el('span', '', ' · '));
+    const l = el('a', '', t); l.href = h; l.target = '_blank'; l.rel = 'noopener'; f.append(l);
+  });
+}
+
+/** FTC Cooling-Off Rule notice (16 CFR 429.1), filled in for this sale. */
+function notice(q) {
+  // The form the law requires with the buyer's copy, folded away.
+  const box = el('details', 'notice');
+  box.append(el('summary', '', 'Notice of cancellation'));
+  const p = (t, strong) => { const e = el('p'); if (strong) e.append(el('strong', '', t)); else e.textContent = t; box.append(e); };
+  box.append(el('h2', '', 'NOTICE OF CANCELLATION'));
+  p('Date of transaction: ' + (q.approvedAt ? new Date(q.approvedAt).toLocaleDateString('en-US', { timeZone: 'America/Denver', month: 'long', day: 'numeric', year: 'numeric' }) : ''));
+  p('You may CANCEL this transaction, without any penalty or obligation, within THREE BUSINESS DAYS from the above date.', true);
+  p('If you cancel, any property traded in, any payments made by you under the contract or sale, and any negotiable instrument executed by you will be returned within TEN BUSINESS DAYS following receipt by the seller of your cancellation notice, and any security interest arising out of the transaction will be cancelled.');
+  p('If you cancel, you must make available to the seller at your residence, in substantially as good condition as when received, any goods delivered to you under this contract or sale, or you may, if you wish, comply with the instructions of the seller regarding the return shipment of the goods at the seller’s expense and risk.');
+  p('If you do make the goods available to the seller and the seller does not pick them up within 20 days of the date of your notice of cancellation, you may retain or dispose of the goods without any further obligation. If you fail to make the goods available to the seller, or if you agree to return the goods to the seller and fail to do so, then you remain liable for performance of all obligations under the contract.');
+  p('To cancel this transaction, mail or deliver a signed and dated copy of this cancellation notice, or any other written notice, to ' + q.company + ', at ' + (q.postalAddress || 'the address we give you on request') + ', not later than midnight of ' + q.cancelBy + '. You may also email your notice to support@example.com or call ' + q.phone + '.', false);
+  p('I HEREBY CANCEL THIS TRANSACTION.', true);
+  box.append(el('p', 'sig', '(Date) ____________________     (Buyer’s signature) ____________________'));
+  const pr = el('button', 'ghost', 'Print or save this notice'); pr.onclick = () => print(); box.append(pr);
+  return box;
+}
+
+function openDialog(i) {
+  if (preview) return void alert('This is a preview. The customer approves from their own link.');
+  picking = i;
+  const o = isList() ? combined(keep) : quote.options[i];
+  $('#dlgTitle').textContent = isList() ? 'Approve ' + o.name : 'Approve ' + o.name;
+  const t = totals(o, true);
+  const names = [...ticked].map((i) => quote.addons[i].name);
+  $('#dlgAmt').textContent = (names.length ? 'With ' + names.join(', ') + ' · ' : '') + money(t.total)
+    + (hasDeposit() ? ' · ' + money(t.deposit) + ' deposit' : '');
+  // The right to cancel goes with sales made in person at the home.
+  $('#cancelNote').hidden = quote.homeSale === false;
+  $('#sig').value = quote.customerName || '';
+  $('#agree').checked = false; $('#dlgErr').textContent = ''; check();
+  $('#dlg').showModal();
+}
+function check() { $('#ok').disabled = !($('#agree').checked && $('#sig').value.trim().length >= 2); }
+$('#sig').oninput = check; $('#agree').onchange = check;
+$('#cancel').onclick = () => $('#dlg').close();
+$('#ok').onclick = async () => {
+  $('#ok').disabled = true; $('#ok').textContent = 'Approving…';
+  try {
+    const r = await fetch('/api/quote', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(isList()
+        ? { ...key, keep: [...keep], name: $('#sig').value.trim() }
+        : { ...key, option: picking, addons: [...ticked], name: $('#sig').value.trim() }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Something went wrong.');
+    $('#dlg').close(); render(j); scrollTo(0, 0);
+  } catch (e) { $('#dlgErr').textContent = e.message; }
+  $('#ok').textContent = 'Approve'; check();
+};
+
+fetch('/api/quote?' + new URLSearchParams({ ...key, ...(preview ? { preview: '1' } : {}) })).then(async (r) => {
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error);
+  render(j);
+}).catch((e) => { $('#app').replaceChildren(el('h1', '', 'Quote not found'), el('p', 'msg', e.message || 'Check the link and try again.')); });
+</script>
+</body>
+</html>

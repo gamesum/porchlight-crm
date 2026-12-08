@@ -1,0 +1,188 @@
+rules_version = '2';
+
+// ===============================================================
+// Porchlight — Cloud Storage Security Rules
+// ===============================================================
+//
+// Files in use:
+//   users/{uid}/avatar.jpg                     profile pictures
+//   orgs/{orgId}/quotePhotos/{fileName}        photos on quote options
+//   orgs/{orgId}/logo/{fileName}               company logo
+//   orgs/{orgId}/chat/{chatId}/{uid}/{file}    team chat photos and files
+//   orgs/{orgId}/training/{fileName}           pictures in training lessons
+//   orgs/{orgId}/inventory/{fileName}          inventory item photos
+// Reserved (tight by default for when they are added):
+//   orgs/{orgId}/houses/{houseId}/{fileName}   door photos
+//
+// Access mirrors Firestore: only an active member of the owning org.
+// Membership is read from Firestore, so the two stay in step.
+// ===============================================================
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function memberPath(orgId) {
+      return /databases/(default)/documents/orgs/$(orgId)/members/$(request.auth.uid);
+    }
+
+    function isActive(orgId) {
+      return isAuthenticated()
+        && firestore.exists(memberPath(orgId))
+        && firestore.get(memberPath(orgId)).data.active == true;
+    }
+
+    function isManager(orgId) {
+      // Main role or an extra one (members.roles), as in firestore.rules.
+      return isActive(orgId)
+        && (firestore.get(memberPath(orgId)).data.role in ['manager', 'owner']
+          || firestore.get(memberPath(orgId)).data.get('roles', []).hasAny(['manager', 'owner']));
+    }
+
+    function isBookkeeper(orgId) {
+      return isActive(orgId)
+        && (firestore.get(memberPath(orgId)).data.role == 'bookkeeper'
+          || firestore.get(memberPath(orgId)).data.get('roles', []).hasAny(['bookkeeper']));
+    }
+
+    function isOwner(orgId) {
+      return isActive(orgId) && firestore.get(memberPath(orgId)).data.role == 'owner';
+    }
+
+    // Sales: managers, the owner, marketing and closers (sells() in firestore.rules).
+    function sells(orgId) {
+      return isActive(orgId)
+        && (firestore.get(memberPath(orgId)).data.role in ['manager', 'owner', 'marketing', 'closer']
+          || firestore.get(memberPath(orgId)).data.get('roles', []).hasAny(['manager', 'owner', 'marketing', 'closer']));
+    }
+
+    // Images only, 10 MB ceiling. No SVG: it can carry script.
+    function isImageUnder10MB() {
+      return request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*')
+        && !request.resource.contentType.matches('image/svg.*');
+    }
+
+    // Who uploaded a file: the app puts it in the metadata, and it can only
+    // name the caller. Files from older builds carry none, so only sales can
+    // remove those.
+    function stampedByMe() {
+      return request.resource.metadata == null
+        || request.resource.metadata.get('by', request.auth.uid) == request.auth.uid;
+    }
+
+    function uploadedByMe() {
+      return resource.metadata != null && resource.metadata.get('by', '') == request.auth.uid;
+    }
+
+    // Door photos: anyone on the team adds one; nobody overwrites another's,
+    // and only a manager removes them.
+    match /orgs/{orgId}/houses/{houseId}/{fileName} {
+      allow read: if isActive(orgId);
+      allow create: if isActive(orgId) && isImageUnder10MB() && (resource == null || isManager(orgId));
+      allow update, delete: if isManager(orgId);
+    }
+
+    // Quote photos (the house with the runs marked). Anyone on the team
+    // uploads; customers see them through the download URL on the quote page.
+    // Photos on a customer's page (their house, notes). The team only.
+    // A photo opens for the team (the app uses its download URL); listing a
+    // folder and removing someone else's photo are for sales only.
+    match /orgs/{orgId}/customerPhotos/{customerId}/{fileName} {
+      allow get: if isActive(orgId);
+      allow list: if sells(orgId);
+      allow create: if isActive(orgId) && isImageUnder10MB() && stampedByMe() && (resource == null || uploadedByMe() || sells(orgId));
+      allow delete: if isActive(orgId) && (uploadedByMe() || sells(orgId));
+    }
+
+    match /orgs/{orgId}/quotePhotos/{fileName} {
+      allow get: if isActive(orgId);
+      allow list: if sells(orgId);
+      allow create: if isActive(orgId) && isImageUnder10MB() && stampedByMe() && (resource == null || uploadedByMe() || sells(orgId));
+      allow delete: if isActive(orgId) && (uploadedByMe() || sells(orgId));
+    }
+
+    // Pictures in training lessons and on inventory items. The team sees
+    // them; managers (who write lessons and keep the catalog) put them up.
+    // Videos in training lessons (uploaded instead of a YouTube link).
+    match /orgs/{orgId}/trainingVideos/{fileName} {
+      allow read: if isActive(orgId);
+      allow create: if isManager(orgId) && request.resource.size < 1024 * 1024 * 1024
+        && request.resource.contentType.matches('video/.*');
+      allow delete: if isManager(orgId);
+    }
+
+    match /orgs/{orgId}/training/{fileName} {
+      allow read: if isActive(orgId);
+      allow create, update: if isManager(orgId) && isImageUnder10MB();
+      allow delete: if isManager(orgId);
+    }
+
+    match /orgs/{orgId}/inventory/{fileName} {
+      allow read: if isActive(orgId);
+      allow create, update: if isManager(orgId) && isImageUnder10MB();
+      allow delete: if isManager(orgId);
+    }
+
+    // Company logo. The team sees it in the app; customers get it through the
+    // download URL on their quote, invoice and portal pages. Owner changes it.
+    match /orgs/{orgId}/logo/{fileName} {
+      allow read: if isActive(orgId);
+      allow create, update: if isOwner(orgId)
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+      allow delete: if isOwner(orgId);
+    }
+
+    // Receipts (reimbursements, transactions, inventory). Each person uploads to
+    // their own folder; they, the owner, the bookkeeper and managers can open them. Nobody overwrites
+    // or deletes one from the app, so the paper trail stays.
+    match /orgs/{orgId}/receipts/{uid}/{fileName} {
+      // The person, the owner, the bookkeeper (keeps the books), and managers
+      // (they approve inventory a crew member bought and sent with its receipt).
+      allow read: if isActive(orgId) && (request.auth.uid == uid || isOwner(orgId) || isManager(orgId) || isBookkeeper(orgId));
+      allow create: if isActive(orgId) && request.auth.uid == uid
+        && request.resource.size < 15 * 1024 * 1024
+        && (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/pdf');
+      allow update, delete: if false;
+    }
+
+    // Team chat photos, GIFs and files. Only people in the chat open them;
+    // each person uploads to their own folder (25 MB, no web pages or
+    // scripts). The uploader or a manager deletes; deleting the chat
+    // clears the folder (chatDeleted).
+    function inChat(orgId, chatId) {
+      return isActive(orgId)
+        && firestore.exists(/databases/(default)/documents/orgs/$(orgId)/chats/$(chatId))
+        && (firestore.get(/databases/(default)/documents/orgs/$(orgId)/chats/$(chatId)).data.everyone == true
+            || request.auth.uid in firestore.get(/databases/(default)/documents/orgs/$(orgId)/chats/$(chatId)).data.members);
+    }
+
+    match /orgs/{orgId}/chat/{chatId}/{uid}/{fileName} {
+      allow read: if inChat(orgId, chatId);
+      allow create: if inChat(orgId, chatId) && request.auth.uid == uid
+        && request.resource.size < 25 * 1024 * 1024
+        && !request.resource.contentType.matches('text/html.*|image/svg.*|.*javascript.*|application/xhtml.*');
+      allow update: if false;
+      allow delete: if isActive(orgId) && (request.auth.uid == uid || isManager(orgId));
+    }
+
+    // Profile pictures. Anyone signed in may view (teammates see them on
+    // the roster); only the owner writes, images only, 5 MB ceiling.
+    match /users/{uid}/avatar.jpg {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && request.auth.uid == uid
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+      allow delete: if isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // Default deny — everything else.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
