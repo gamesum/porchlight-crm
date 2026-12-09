@@ -71,10 +71,33 @@ async function officePhone(org) {
   return String(p || '').trim().slice(0, 30) || OFFICE_FALLBACK;
 }
 
+
 const fmtDay = (d) =>
   new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric' }).format(d);
 const fmtTime = (d) =>
   new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' }).format(d);
+/**
+ * What a customer is told about when we arrive: a half-hour window, never a
+ * time to the minute (2026-12-08). 2:10 PM -> "between 2 and 2:30 PM".
+ */
+const fmtWindow = (d) => {
+  const half = 30 * 60 * 1000;
+  const a = new Date(Math.floor(d.getTime() / half) * half), b = new Date(a.getTime() + half);
+  const t = (x) => fmtTime(x).replace(/\s+/g, ' ').replace(':00', '');
+  const [an, ap] = t(a).split(' '), [bn, bp] = t(b).split(' ');
+  return ap === bp ? `between ${an} and ${bn} ${bp}` : `between ${t(a)} and ${t(b)}`;
+};
+/** How far out the crew is, as a range: 20 -> "20 to 30 minutes", 120 -> "about 2 hours". */
+export const etaRange = (m) => {
+  if (m < 55) {
+    const lo = Math.max(10, Math.round(m / 5) * 5), hi = lo + (lo < 30 ? 10 : 15);
+    return hi >= 60 ? `${lo} minutes to an hour` : `${lo} to ${hi} minutes`;
+  }
+  if (m < 90) return 'about an hour';
+  if (m < 120) return 'about an hour and a half';
+  return `about ${Math.round(m / 60)} hours`;
+};
+export { fmtWindow };
 const fmtMinutes = (m) => {
   const h = Math.floor(m / 60), mm = String(m % 60).padStart(2, '0');
   return `${((h + 11) % 12) + 1}:${mm} ${h < 12 ? 'AM' : 'PM'}`;
@@ -631,7 +654,7 @@ const TEMPLATES = {
     `We'll text when we're on the way. ${noReply(office)}`,
   onMyWay: ({ first, rep, company, time, office }) =>
     `Hi ${first || 'there'}, it's ${rep || 'your rep'} with ${company}. ` +
-    `I'm on my way for your${time ? ` ${time}` : ''} appointment and will be there shortly. See you soon! ${noReply(office)}`,
+    `I'm on my way for your appointment and will be there shortly. See you soon! ${noReply(office)}`,
 };
 
 /** US numbers to E.164. Null if it does not look like one. */
@@ -744,8 +767,59 @@ async function setOptOut(org, phone, out) {
 }
 
 /** True if this record is a website checkbox consent: wording, time, number. */
+/**
+ * Where a checkbox opt-in can come from. All web forms with the same unchecked
+ * box and wording (2026-12-08: customers past the website form, e.g.
+ * HighLevel or door leads, need install texts): the website quote form, the
+ * quote approval page (/q), the agreement signing page (/a), and the opt-in
+ * page linked from customer care emails (/t). hosting/sms.html lists them.
+ */
+export const CONSENT_SOURCES = [WEB_CONSENT_SOURCE, 'quote-page', 'agreement-page', 'text-optin-page'];
+
+/** The words next to the box on our own pages. Starts with WEB_CONSENT_PREFIX. */
+export const optInWords = (company) => `${WEB_CONSENT_PREFIX} I agree to automated customer care texts from ${company} ` +
+  'about my quote, appointments, installation and service. Msg & data rates may apply. Message frequency varies. ' +
+  'Reply STOP to opt out, HELP for help. Not required to buy.';
+
+/** "(•••) •••-1234": shown next to the box so they know which number. */
+const maskPhone = (p) => { const d = digits10(p); return d.length === 10 ? `(•••) •••-${d.slice(6)}` : ''; };
+
+/**
+ * What a page shows for the text box: null if there is no number, or they
+ * already agreed for this number, or they replied STOP.
+ */
+export async function textOffer(org, customerId) {
+  if (!org || !customerId) return null;
+  const c = (await db.doc(`orgs/${org}/customers/${customerId}`).get()).data();
+  const to = e164(c?.phone);
+  if (!to) return null;
+  if (await hasCheckboxConsent(org, to, customerId)) return null;
+  if ((await db.doc(`orgs/${org}/smsOptOuts/${to}`).get()).exists) return null;
+  const { company } = await companyInfo(org);
+  return { phone: maskPhone(c.phone), words: optInWords(company) };
+}
+
+/** They ticked the box on one of our pages: record it word for word and turn texts on. */
+export async function optInTexts(org, customerId, source, byName = 'Customer') {
+  if (!CONSENT_SOURCES.includes(source)) throw new Error(`unknown consent source ${source}`);
+  const ref = db.doc(`orgs/${org}/customers/${customerId}`);
+  const c = (await ref.get()).data();
+  const to = e164(c?.phone);
+  if (!to) return false;
+  const { company } = await companyInfo(org);
+  await db.doc(`orgs/${org}/smsConsent/${customerId}`).set({
+    customerId, text: optInWords(company), phone: c.phone, source, formId: '', at: Timestamp.now(),
+  });
+  if (c.smsOk !== true) await ref.update({ smsOk: true, updatedAt: FieldValue.serverTimestamp(), updatedBy: 'customer' });
+  await ref.collection('activity').add({
+    kind: 'note', by: 'customer', byName, at: FieldValue.serverTimestamp(),
+    text: `Agreed to customer care texts at ${maskPhone(c.phone)} (${source.replace('-', ' ')})`,
+  });
+  return true;
+}
+
 export function isCheckboxConsent(rec) {
-  return !!rec && rec.source === WEB_CONSENT_SOURCE &&
+  return !!rec && CONSENT_SOURCES.includes(rec.source) &&
     String(rec.text || '').trim().startsWith(WEB_CONSENT_PREFIX) &&
     typeof rec.at?.toMillis === 'function' && digits10(rec.phone).length === 10;
 }
@@ -848,8 +922,7 @@ export const sendText = onCall(async (req) => {
     customer = a.customer;
     customerId = a.customerId || '';
     const start = a.startAt.toDate();
-    when = `on ${fmtDay(start)} at ${fmtTime(start)}`;
-    time = fmtTime(start);
+    when = `on ${fmtDay(start)} ${fmtWindow(start)}`;
     ref = `appt_${apptId}`;
   } else {
     if (kind !== 'confirm') throw new HttpsError('invalid-argument', 'On my way needs an appointment.');
@@ -860,7 +933,7 @@ export const sendText = onCall(async (req) => {
     phone = l.phone;
     customer = [l.first, l.last].filter(Boolean).join(' ');
     customerId = houseId;
-    if (l.apptAt) when = `on ${fmtDay(new Date(l.apptAt))} at ${fmtTime(new Date(l.apptAt))}`;
+    if (l.apptAt) when = `on ${fmtDay(new Date(l.apptAt))} ${fmtWindow(new Date(l.apptAt))}`;
     ref = `house_${houseId}`;
   }
   const to = e164(phone);
@@ -1615,7 +1688,8 @@ export const publicQuote = onRequest({ cors: false }, async (req, res) => {
       const dep = await db.doc(`orgs/${org}/invoices/dep-${ref.id}`).get();
       if (dep.exists && dep.get('status') === 'sent') depositLink = `${PUBLIC_BASE}/i?o=${org}&id=${dep.id}&t=${dep.get('token')}`;
     }
-    return void res.json(publicQuoteJson(q, { ...info, depositLink }));
+    const texts = q.status === 'approved' ? null : await textOffer(org, q.customerId).catch(() => null);
+    return void res.json({ ...publicQuoteJson(q, { ...info, depositLink, ...(await cloudPlanQuote(org, q)) }), textOffer: texts });
   }
   if (req.method !== 'POST') return void res.status(405).end();
 
@@ -1641,10 +1715,18 @@ export const publicQuote = onRequest({ cors: false }, async (req, res) => {
   }
 
   const now = FieldValue.serverTimestamp();
+  // Control from anywhere (cloud_plan.js): the pre-ticked box, kept unless unticked.
+  const planOffer = await cloudPlanFns.quoteOffer(org).catch(() => null);
+  const planChosen = !!planOffer && body.cloudPlan !== false;
   await ref.update({
     status: 'approved', chosen: option, picked, kept, signedName: name, approvedAt: now,
     updatedAt: now, updatedBy: 'customer',
+    ...(planOffer ? { cloudPlan: planChosen } : {}),
   });
+  if (planOffer) {
+    await cloudPlanFns.quoteApproved(org, q, ref.id, planChosen)
+      .catch((e) => logger.error('publicQuote: cloud plan choice failed', { org, id: ref.id, err: String(e) }));
+  }
   const o = boughtOption({ ...q, chosen: option, kept });
   const t = quoteTotals({ ...q, picked }, o);
   const plus = picked.length ? ` + ${picked.map((i) => addons[i].name).join(', ')}` : '';
@@ -1669,6 +1751,9 @@ export const publicQuote = onRequest({ cors: false }, async (req, res) => {
     body: `${q.customerName || name} approved ${o.name}${plus} for ${money(t.total)}.`,
     data: { kind: 'customer', customerId: q.customerId },
   });
+  if (body.texts === true && q.customerId) {
+    await optInTexts(org, q.customerId, 'quote-page', name).catch((e) => logger.warn('quote text opt-in failed', { org, err: String(e) }));
+  }
   const fresh = (await ref.get()).data();
   let depositLink = '';
   try {
@@ -1676,8 +1761,14 @@ export const publicQuote = onRequest({ cors: false }, async (req, res) => {
   } catch (e) {
     logger.error('publicQuote: deposit invoice failed', { org, id: ref.id, err: String(e) });
   }
-  res.json(publicQuoteJson(fresh, { ...info, depositLink }));
+  res.json(publicQuoteJson(fresh, { ...info, depositLink, ...(await cloudPlanQuote(org, fresh)) }));
 });
+
+/** The Control from anywhere box on a quote page: offered, and ticked or not. */
+async function cloudPlanQuote(org, q) {
+  const offer = await cloudPlanFns.quoteOffer(org).catch(() => null);
+  return offer ? { cloudPlan: { ...offer, chosen: q.cloudPlan !== false } } : {};
+}
 
 /** The Bill To block: who the invoice is for, as their customer record has it. */
 async function billTo(org, cid) {
@@ -1722,6 +1813,8 @@ export const publicInvoice = onRequest({ cors: false }, async (req, res) => {
     ...(await companyInfo(req.query.o)),
     // Waived for this customer: the page shows card at the plain price.
     ...((await feeWaived(req.query.o, i.customerId)) ? { cardFeePct: 0 } : {}),
+    // Paying by card starts Control from anywhere (chosen on the quote): the line under the card button.
+    cloudPlan: await cloudPlanFns.invoiceOffer(req.query.o, i.customerId).catch(() => null),
   });
 });
 
@@ -2694,8 +2787,11 @@ export async function sendInstallBooked(org, jobId, j, { manual = false, by = 's
     }
   }
   if ((r.channel !== 'text' || !textable) && c.email) {
+    const words = textable ? merge(r.body, c, extra) : await withTextInvite(org, j.customerId, merge(r.body, c, extra));
     if (await run(key, () => emailCustomer(org, j.customerId, c, {
-      subject: merge(r.subject, c, extra), body: merge(r.body, c, extra), marketing: false, company, hl: true,
+      subject: merge(r.subject, c, extra),
+      body: words,
+      marketing: false, company, hl: true,
       by: manual ? by : 'system', byName,
     }))) sent.push('email');
   }
@@ -2802,16 +2898,29 @@ export const onOurWay = onCall(async (req) => {
     }
   }
   const c = j.customerId ? (await db.doc(`orgs/${org}/customers/${j.customerId}`).get()).data() : null;
-  if (!c?.phone) throw new HttpsError('failed-precondition', 'There is no phone number for this customer.');
-  if (!(await canText(org, j.customerId, c))) {
-    throw new HttpsError('failed-precondition', `They have not agreed to texts. Call them${j.phone ? ` at ${fmtPhone(j.phone)}` : ''} instead.`);
-  }
+  if (!c?.phone && !c?.email) throw new HttpsError('failed-precondition', 'There is no phone number or email for this customer.');
   const { company } = await companyInfo(org);
   const who = String(me.name || '').split(' ')[0] || 'our crew';
-  const eta = minutes >= 60 ? `${Math.round(minutes / 60 * 2) / 2} hour${minutes >= 90 ? 's' : ''}` : `${minutes} minutes`;
-  const body = `Hi ${firstName(c.first) || 'there'}, it's ${who} with ${company}. We're on our way and should be there in about ${eta}.`;
+  const eta = etaRange(minutes);
+  const body = `Hi ${firstName(c.first) || 'there'}, it's ${who} with ${company}. We're on our way and should be there in ${eta.startsWith('about') ? eta : `about ${eta}`}.`;
+  // No text opt-in (or they replied STOP): the same words by email, with the
+  // link to turn texts on (2026-12-08). Never a text without one.
+  const textable = await canText(org, j.customerId, c) && !(await db.doc(`orgs/${org}/smsOptOuts/${e164(c.phone)}`).get()).exists;
+  if (!textable) {
+    if (!c.email) {
+      throw new HttpsError('failed-precondition', `They have not agreed to texts and there is no email on file. Call them${j.phone || c.phone ? ` at ${fmtPhone(j.phone || c.phone)}` : ''} instead.`);
+    }
+    await emailCustomer(org, j.customerId, c, {
+      subject: `${company} is on the way`, body: await withTextInvite(org, j.customerId, `${body}
+
+Thank you!
+${company}`),
+      marketing: false, company, hl: true, by: uid, byName: me.name || '', now: true,
+    });
+    return { sent: true, via: 'email' };
+  }
   await textOut(org, { customerId: j.customerId, phone: c.phone, body, by: uid, byName: me.name || '', now: true });
-  return { sent: true };
+  return { sent: true, via: 'text' };
 });
 
 /** The install's "Send install-date notice" button. */
@@ -3184,15 +3293,21 @@ export async function binsOutReminders(org, now, { company, rule, tryOne }) {
     if (!r.on) continue;
     const c = (await db.doc(`orgs/${org}/customers/${j.customerId}`).get()).data();
     if (!c) continue;
-    const extra = { company, day: fmtDay(new Date(start)), time: fmtTime(new Date(start)), first: firstName(c.first) || 'there' };
+    // A window, not a time: "between 8 and 8:30 AM". Older saved wording
+    // said "around {time}", which would read "around between".
+    const extra = { company, day: fmtDay(new Date(start)), time: fmtWindow(new Date(start)), first: firstName(c.first) || 'there' };
+    r.text = String(r.text || '').replace(/around \{time\}/g, '{time}');
+    r.body = String(r.body || '').replace(/around \{time\}/g, '{time}');
     const key = `binsOut_${d.id}_${localYmd(start).join('-')}`;
     const textable = await canText(org, j.customerId, c);
     if (r.channel !== 'email' && textable) {
       await tryOne(`${key}_text`, () => textOut(org, { customerId: j.customerId, phone: c.phone, body: finishText(merge(r.text, c, extra), company), hl: true }));
     }
     if ((r.channel !== 'text' || !textable) && c.email) {
+      const bins = merge(r.body, c, extra);
+      const binsBody = textable ? bins : await withTextInvite(org, j.customerId, bins);
       await tryOne(`${key}_email`, () => emailCustomer(org, j.customerId, c, {
-        subject: merge(r.subject, c, extra), body: merge(r.body, c, extra), marketing: false, company, hl: true,
+        subject: merge(r.subject, c, extra), body: binsBody, marketing: false, company, hl: true,
       }));
     }
   }
@@ -3297,6 +3412,8 @@ async function stripe(secret, method, path, body, idempotencyKey = '') {
 const HOOK_EVENTS = [
   'checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.async_payment_failed',
   'charge.refunded', 'charge.dispute.created', 'charge.dispute.closed',
+  // Control from anywhere (cloud_plan.js).
+  'customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted',
 ];
 
 /**
@@ -3369,7 +3486,8 @@ export const payInvoice = onRequest({ cors: false }, async (req, res) => {
       org, invoiceId: id, number: i.number || '', fee: String(fee), method: bank ? 'bank' : 'card',
       ...(rest > 0 ? { full: '1', rest: String(rest) } : {}),
     };
-    const session = (methods) => stripe(cfg.secret, 'POST', 'checkout/sessions', {
+    const session = async (methods) => {
+      const params = {
       mode: 'payment',
       ...methods,
       // instant: bank login only. No typed-in numbers, so no $0.01 microdeposit code for the customer to enter.
@@ -3392,7 +3510,14 @@ export const payInvoice = onRequest({ cors: false }, async (req, res) => {
       cancel_url: back,
       metadata: meta,
       payment_intent_data: { metadata: meta, description: `Invoice ${i.number}` },
-    });
+      };
+      // Control from anywhere chosen on their quote: save the card for it (cloud_plan.js).
+      if (!bank) {
+        await cloudPlanFns.addToCardCheckout(org, i.customerId, params)
+          .catch((e) => logger.warn('payInvoice: cloud plan not added', { err: String(e?.message || e) }));
+      }
+      return stripe(cfg.secret, 'POST', 'checkout/sessions', params);
+    };
     let s;
     if (bank) {
       s = await session({ payment_method_types: ['us_bank_account'] });
@@ -3427,6 +3552,13 @@ export const stripeWebhook = onRequest({ cors: false }, async (req, res) => {
   const s = ev.data?.object;
   // For the health check: when Stripe last reached us.
   await db.doc('private/stripe').set({ lastEventAt: FieldValue.serverTimestamp(), lastEventType: String(ev.type || '') }, { merge: true });
+  // Control from anywhere subscriptions (cloud_plan.js).
+  try {
+    if (await cloudPlanFns.stripeEvent(ev)) return void res.json({ cloudPlan: true });
+  } catch (e) {
+    logger.error('stripeWebhook: cloud plan event failed', e);
+    return void res.status(500).send('retry');
+  }
   if (String(ev.type || '').startsWith('charge.')) {
     try {
       return void res.json(await chargeEvent(cfg, ev));
@@ -3464,6 +3596,8 @@ export const stripeWebhook = onRequest({ cors: false }, async (req, res) => {
     const { amount, fee, method, rest } = sessionMoney(s);
     const r = await recordCardPayment(org, invoiceId, s.id, amount, s.payment_intent, fee, method, rest);
     await trackSession(s, 'succeeded', method === 'bank' ? 'Bank payment cleared' : 'Paid by card');
+    // Chosen on the quote: start Control from anywhere on the saved card. Never throws.
+    if (method !== 'bank') await cloudPlanFns.afterCardPayment(s);
     // Waived after this checkout opened: the fee goes to their credit.
     if (fee > 0) await creditFeeIfWaived(org, invoiceId, piId(s.payment_intent));
     res.json(r);
@@ -4417,6 +4551,56 @@ export const unsubscribe = onRequest(async (req, res) => {
   page("You're unsubscribed", `${esc(company)} won't send you marketing emails anymore. You'll still hear from us about your appointments, quotes and invoices.`);
 });
 
+// ------------------------------------------------------------- text opt-in page
+//
+// /t?o&c&s: linked from customer care emails to people we cannot text yet
+// ("Want text updates on install day?"). A form with the same unchecked box
+// as the website; opening the link alone agrees to nothing.
+
+const textSig = (secret, org, cid) => createHmac('sha256', secret).update(`texts:${org}/${cid}`).digest('base64url').slice(0, 22);
+
+/** The opt-in link for a customer, or '' (no email secret, no phone, already in, or STOP). */
+export async function textOptInUrl(org, cid) {
+  const secret = (await db.doc('private/email').get()).get('secret');
+  if (!secret || !(await textOffer(org, cid).catch(() => null))) return '';
+  return `${PUBLIC_BASE}/t?o=${org}&c=${cid}&s=${textSig(secret, org, cid)}`;
+}
+
+/** Adds the opt-in line to a customer care email when they cannot get texts yet. */
+async function withTextInvite(org, cid, body) {
+  const url = await textOptInUrl(org, cid).catch(() => '');
+  return url ? `${body}\n\nWant text updates instead, like when we are on our way? Turn them on here: ${url}` : body;
+}
+
+export const textOptIn = onRequest(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const q = { ...req.query, ...(typeof req.body === 'object' ? req.body : {}) };
+  const page = (title, inner) => res.status(200).send(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>` +
+    `<body style="font:16px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;max-width:520px;margin:60px auto;padding:0 16px;color:#1F2733"><h1 style="font-size:1.5rem">${title}</h1>${inner}</body>`);
+  const { o, c, s } = q;
+  if (![o, c, s].every((v) => typeof v === 'string' && /^[\w-]{1,64}$/.test(v))) return void page('Link not valid', '<p>Check the link and try again.</p>');
+  const secret = (await db.doc('private/email').get()).get('secret');
+  const want = secret ? textSig(secret, o, c) : '';
+  if (!want || want.length !== s.length || !timingSafeEqual(Buffer.from(want), Buffer.from(s))) {
+    return void page('Link not valid', '<p>Check the link and try again.</p>');
+  }
+  const { company } = await companyInfo(o);
+  if (req.method === 'POST') {
+    if (q.agree !== 'yes') return void page('Nothing changed', '<p>The box was not ticked, so we will keep using email.</p>');
+    const ok = await optInTexts(o, c, 'text-optin-page');
+    return void page(ok ? 'Text updates are on' : 'Nothing changed', ok
+      ? `<p>${esc(company)} will text you about your appointments and installation. Reply STOP to any text to stop them.</p>`
+      : '<p>We do not have a mobile number for you. Reply to our email with one.</p>');
+  }
+  const offer = await textOffer(o, c);
+  if (!offer) return void page('You are all set', `<p>There is nothing to change here. Questions? Reply to the email from ${esc(company)}.</p>`);
+  page('Text updates', `<form method="post"><input type="hidden" name="o" value="${esc(o)}"><input type="hidden" name="c" value="${esc(c)}"><input type="hidden" name="s" value="${esc(s)}">` +
+    `<p>${esc(company)} can text ${esc(offer.phone)} about your appointments and installation, like when we are on our way. It is optional.</p>` +
+    `<label style="display:flex;gap:10px;align-items:flex-start;margin:18px 0"><input type="checkbox" name="agree" value="yes" style="margin-top:5px;width:20px;height:20px">` +
+    `<span>${esc(offer.words)}</span></label>` +
+    '<button style="font:inherit;font-weight:700;padding:12px 20px;border:0;border-radius:10px;background:#1F2733;color:#fff">Save</button></form>');
+});
+
 // ------------------------------------------------------------- automations
 //
 // One settings doc per org, orgs/{org}/automations/settings, edited by
@@ -4489,14 +4673,14 @@ const AUTOMATION_DEFAULTS = {
   binsOut: {
     on: true, days: 0, channel: 'text',
     subject: 'Your {company} visit is tomorrow',
-    body: "Hi {first},\n\nWe'll be there tomorrow, {day}, around {time} for your seasonal install.\n\nThank you!\n{company}",
-    text: "Hi {first}, {company} here! We'll be there tomorrow ({day}) around {time} for your seasonal install. Thank you!",
+    body: "Hi {first},\n\nWe'll be there tomorrow, {day}, {time} for your seasonal install.\n\nThank you!\n{company}",
+    text: "Hi {first}, {company} here! We'll be there tomorrow ({day}) {time} for your seasonal install. Thank you!",
   },
   binsOutTakedown: {
     on: true, days: 0, channel: 'text',
     subject: 'Your {company} take-down is tomorrow',
-    body: "Hi {first},\n\nWe'll be there tomorrow, {day}, around {time} for the take-down.\n\nThank you!\n{company}",
-    text: "Hi {first}, {company} here! We'll be there tomorrow ({day}) around {time} for the take-down. Thank you!",
+    body: "Hi {first},\n\nWe'll be there tomorrow, {day}, {time} for the take-down.\n\nThank you!\n{company}",
+    text: "Hi {first}, {company} here! We'll be there tomorrow ({day}) {time} for the take-down. Thank you!",
   },
   // Mailing list signups from the website get their offer code by email.
   // On by default: the website promises the code.
@@ -6937,6 +7121,67 @@ export const mcpLink = onCall(async (req) => {
 });
 
 
+// ------------------------------------------------------------ Feedback
+//
+// Account > Send feedback: an idea or a problem, from anyone signed in, to
+// the people who make Porchlight (not to their own company). Kept in
+// feedback/{id} (server only) and emailed to the platform inbox
+// (private/email.feedbackTo, else the sending account itself). At most 10
+// a day per person.
+
+const FEEDBACK_KINDS = { idea: 'Idea', problem: 'Problem', other: 'Other' };
+
+export const feedback = onCall({ timeoutSeconds: 60 }, async (req) => {
+  const uid = req.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Sign in first.');
+  const d = req.data || {};
+  const text = String(d.text || '').trim().slice(0, 4000);
+  if (text.length < 3) throw new HttpsError('invalid-argument', 'Write a few words first.');
+  const kind = FEEDBACK_KINDS[d.kind] ? d.kind : 'other';
+  const org = String(d.org || '').slice(0, 64);
+  let orgName = '';
+  let role = '';
+  if (org) {
+    const me = await db.doc(`orgs/${org}/members/${uid}`).get();
+    if (me.exists) {
+      role = String(me.data().role || '');
+      orgName = String((await db.doc(`orgs/${org}`).get()).data()?.name || '');
+    }
+  }
+  // (One equality filter, counted here: no composite index needed.)
+  const mine = await db.collection('feedback').where('uid', '==', uid).select('at').get();
+  const dayAgo = Date.now() - 86400000;
+  if (mine.docs.filter((x) => (x.get('at')?.toMillis?.() || 0) > dayAgo).length >= 10) throw new HttpsError('resource-exhausted', 'Thanks! That is plenty for today. Try again tomorrow.');
+  const email = String(req.auth.token?.email || '').slice(0, 200);
+  const row = {
+    uid, email, kind, text,
+    org: orgName ? org : '', orgName, role,
+    app: String(d.app || '').slice(0, 40), platform: String(d.platform || '').slice(0, 40), page: String(d.page || '').slice(0, 80),
+    status: 'new', at: FieldValue.serverTimestamp(),
+  };
+  const ref = await db.collection('feedback').add(row);
+  // The email is best effort: the saved copy is the record.
+  try {
+    const cfg = (await db.doc('private/email').get()).data();
+    if (cfg?.user && cfg?.pass) {
+      const nodemailer = await loadMailer();
+      const t = cfg.transport === 'json'
+        ? nodemailer.createTransport({ jsonTransport: true })
+        : nodemailer.createTransport({ service: 'gmail', auth: { user: String(cfg.user).trim(), pass: String(cfg.pass).replace(/\s+/g, '') } });
+      await t.sendMail({
+        from: cfg.from || cfg.user,
+        to: cfg.feedbackTo || cfg.user,
+        replyTo: email || undefined,
+        subject: `Porchlight feedback (${FEEDBACK_KINDS[kind]}) from ${orgName || email || uid}`,
+        text: `${text}\n\n-- \n${email || uid}${orgName ? ` · ${orgName} (${role})` : ''}\n${row.platform} ${row.app}${row.page ? ` · ${row.page}` : ''}\nfeedback/${ref.id}`,
+      });
+    }
+  } catch (e) {
+    logger.warn('feedback email', e?.message || e);
+  }
+  return { ok: true };
+});
+
 // ------------------------------------------------------------ Billing
 //
 // functions/billing.js: per-company unlocks (orgs/{org}/billing/plan, server
@@ -6944,3 +7189,5 @@ export const mcpLink = onCall(async (req) => {
 // accounts (plan.hosted), and the purchases that unlock sections. A
 // self-hosted copy runs one company on its own accounts: everything is on.
 const billingFns = { isHosted: async () => true, mustHost: async () => {}, mustUnlock: async () => {} };
+
+const cloudPlanFns = { quoteOffer: async () => null, quoteApproved: async () => {}, invoiceOffer: async () => null, addToCardCheckout: async () => {}, stripeEvent: async () => false, afterCardPayment: async () => {} };

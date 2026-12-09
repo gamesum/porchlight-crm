@@ -10,7 +10,7 @@ void main() {
     expect(PasswordCheck.rules('1234567890'), contains('sequence'));
     expect(PasswordCheck.rules('qwertyuiop'), contains('sequence'));
     expect(PasswordCheck.rules('password12'), contains('password'));
-    expect(PasswordCheck.rules('shanewardx1', email: 'shaneward@x.com'), isNotNull);
+    expect(PasswordCheck.rules('janedoex123', email: 'janedoe@x.com'), isNotNull);
     expect(PasswordCheck.rules('Gutter ladder 42 maple'), isNull);
   });
 

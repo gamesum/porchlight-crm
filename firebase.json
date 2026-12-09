@@ -86,6 +86,13 @@
         }
       },
       {
+        "source": "/cloud-plan/cancel",
+        "function": {
+          "functionId": "cloudPlanCancel",
+          "region": "us-central1"
+        }
+      },
+      {
         "source": "/api/quote",
         "function": {
           "functionId": "publicQuote",
@@ -121,6 +128,13 @@
         }
       },
       {
+        "source": "/t",
+        "function": {
+          "functionId": "textOptIn",
+          "region": "us-central1"
+        }
+      },
+      {
         "source": "/u",
         "function": {
           "functionId": "unsubscribe",
@@ -133,6 +147,15 @@
       }
     ],
     "headers": [
+      {
+        "source": "/app/assets/fonts/**",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      },
       {
         "source": "**",
         "headers": [

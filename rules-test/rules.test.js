@@ -30,7 +30,7 @@ let env;
 before(async () => {
   env = await initializeTestEnvironment({
     projectId: 'demo-porchlight',
-    firestore: { rules: readFileSync('../firestore.rules', 'utf8'), host: '127.0.0.1', port: 8080 },
+    firestore: { rules: readFileSync('../firestore.rules', 'utf8'), host: (process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080').split(':')[0], port: Number((process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080').split(':')[1]) },
   });
 });
 after(async () => env.cleanup());
@@ -365,6 +365,24 @@ describe('HighLevel customers', () => {
     await assertSucceeds(updateDoc(doc(f, o('customers/ahP')), { stage: 'quoted', stageAt: Timestamp.now(), updatedBy: 'mkt', updatedAt: serverTimestamp() }));
     await assertSucceeds(updateDoc(doc(f, o('customers/ahP')), { stage: 'backburner', updatedBy: 'mkt', updatedAt: serverTimestamp() }));
     await assertFails(updateDoc(doc(f, o('customers/ahP')), { stage: 'nowhere', updatedBy: 'mkt', updatedAt: serverTimestamp() }));
+  });
+
+  test('an older synced lead with no owner (ownerId empty) can still be saved and marked qualified', async () => {
+    const o = (path) => `orgs/${ORG}/${path}`;
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), o('customers/aOld')), {
+      id: 'aOld', hlId: 'Old', stage: 'lead', ownerId: '', ownerName: '', lat: null, lng: null,
+      updatedBy: 'highlevel', updatedAt: Timestamp.now(), createdAt: Timestamp.now(),
+    }));
+    await assertSucceeds(updateDoc(doc(db('closer'), o('customers/aOld')), { stage: 'quoted', updatedBy: 'closer', updatedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(doc(db('boss'), o('customers/aOld')), {
+      qualified: true, qualifiedAt: serverTimestamp(), qualifiedBy: 'boss', qualifiedByName: 'Boss', qualifiedAmount: 147,
+      updatedBy: 'boss', updatedAt: serverTimestamp(),
+    }));
+    // Nobody can claim it, and nobody can make a new one with no owner.
+    await assertFails(updateDoc(doc(db('closer'), o('customers/aOld')), { ownerId: 'closer', updatedBy: 'closer', updatedAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(db('setter'), o('customers/noOwner')), {
+      id: 'noOwner', stage: 'lead', ownerId: '', updatedBy: 'setter', updatedAt: serverTimestamp(), createdAt: serverTimestamp(),
+    }));
   });
 
   test('a Meta or Google ad lead takes an address (source meta/google)', async () => {
@@ -794,6 +812,10 @@ describe('installer and bookkeeper', () => {
     await assertSucceeds(setDoc(doc(db('inst'), `orgs/${ORG}/crewAccess/c1_inst`), access('inst')));
     await assertSucceeds(getDocs(photos('inst')));
     await assertSucceeds(addDoc(photos('inst'), photo('inst')));
+    // Filed on the job as before, during or after; nothing else.
+    await assertSucceeds(addDoc(photos('inst'), { ...photo('inst'), jobId: 'j1', stage: 'before' }));
+    await assertSucceeds(addDoc(photos('inst'), { ...photo('inst'), jobId: 'j1', stage: 'after' }));
+    await assertFails(addDoc(photos('inst'), { ...photo('inst'), jobId: 'j1', stage: 'whenever' }));
     await assertFails(getDoc(doc(db('inst'), `orgs/${ORG}/customers/c1`)), 'still not the customer record');
     // Taken off the crew: access is gone at once.
     await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), `orgs/${ORG}/jobs/j1`), { crew: ['inst2'] }));

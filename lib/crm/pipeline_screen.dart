@@ -266,7 +266,7 @@ class _PipelineScreenState extends State<PipelineScreen> {
           return;
         }
         if (s == Stage.appointment && (c.apptAt == null || c.apptAt!.isBefore(DateTime.now()))) {
-          m.showSnackBar(SnackBar(
+          m.showSnackBar(SnackBar(persist: false, showCloseIcon: true, 
             content: Text('${c.name} moved to Appointment.'),
             duration: const Duration(seconds: 8),
             action: SnackBarAction(

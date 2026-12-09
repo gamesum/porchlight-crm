@@ -210,12 +210,11 @@ service cloud.firestore {
 
     // A paid section this company unlocked (orgs/{org}/billing/plan, written
     // only by the server: functions/billing.js). No plan = nothing unlocked.
-    // A new company tries every section free for its first 7 days (the
-    // org's createdAt is frozen: see the org update rule).
+    // Every section starts locked; plan.trials.{m} is when its one free
+    // week ends (started by a manager, written by the server).
     function unlocked(orgId, m) {
       return true;
     }
-
 
     // Owner counts as a manager everywhere, and then some.
     function isManager(orgId) {
@@ -660,7 +659,10 @@ service cloud.firestore {
              'qualified', 'qualifiedAt', 'qualifiedBy', 'qualifiedByName', 'qualifiedAmount', 'paused', 'archived'
            ])
         && isNonEmptyStr(d.id, 64)
-        && isNonEmptyStr(d.ownerId, 128)
+        // Empty on leads HighLevel's nightly sync brought in from before
+        // Porchlight (nobody here brought them in). Create still requires
+        // the creator's own uid, and ownerId never changes after.
+        && isStr(d.ownerId, 128)
         && d.updatedBy == request.auth.uid
         && isRecent(d.updatedAt)
         && d.createdAt is timestamp
@@ -1328,7 +1330,9 @@ service cloud.firestore {
           allow read: if onCrew(orgId, customerId) || canWork(orgId, get(customerPath(orgId, customerId)).data);
           allow create: if exists(customerPath(orgId, customerId))
             && (onCrew(orgId, customerId) || canWork(orgId, get(customerPath(orgId, customerId)).data))
-            && request.resource.data.keys().hasOnly(['url', 'path', 'note', 'by', 'byName', 'at'])
+            && request.resource.data.keys().hasOnly(['url', 'path', 'note', 'by', 'byName', 'at', 'jobId', 'stage'])
+            && optStr(request.resource.data, 'jobId', 80)
+            && (!('stage' in request.resource.data) || request.resource.data.stage in ['before', 'during', 'after'])
             && isNonEmptyStr(request.resource.data.url, 1000)
             && request.resource.data.url.matches('https://firebasestorage[.]googleapis[.]com/.*')
             && isStr(request.resource.data.path, 300) && isStr(request.resource.data.note, 2000)
@@ -1383,6 +1387,15 @@ service cloud.firestore {
       match /feeWaivers/{customerId} {
         allow read: if sells(orgId);
       }
+
+      // ---- Control from anywhere (cloud plan) — functions/cloud_plan.js ----
+      // What the customer chose on their quote and where the plan stands
+      // (chosen, declined, needs_card, trial, active, past_due, canceled).
+      // Written only by the server (quote approval, Stripe webhook).
+      match /cloudPlans/{customerId} {
+        allow read: if sells(orgId);
+      }
+      // ---- end cloud plan ----
 
       // Payment problems for a manager: double payments, disputes, payments
       // found by the Stripe check. A manager or marketing marks one handled.

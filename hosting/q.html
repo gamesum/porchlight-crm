@@ -76,6 +76,13 @@
   .opt.off { opacity:.55; }
   .mine { margin-top:18px; padding:16px; border:2px solid var(--accent); border-radius:16px; }
   .mine h2 { margin:0 0 8px; font-size:1.15rem; }
+  /* Control from anywhere: the optional cloud plan, pre-ticked near the total. */
+  .cloud { margin-top:16px; padding:14px 16px; border:1.5px solid var(--line); border-radius:14px; background:var(--card); }
+  .cloud label { display:flex; gap:12px; align-items:flex-start; cursor:pointer; }
+  .cloud input { width:22px; height:22px; margin-top:1px; accent-color:var(--accent); flex:none; }
+  .cloud .head { font-weight:700; font-size:1rem; color:var(--ink); }
+  .cloud .small { display:block; margin-top:3px; font-size:.9rem; line-height:1.45; color:var(--ink2); }
+  .cloud .small a { color:var(--link); }
   .payDeposit { display:inline-block; margin-top:12px; padding:12px 18px; border-radius:12px; background:var(--accent); color:var(--onAccent); font-weight:700; text-decoration:none; }
 </style>
 </head>
@@ -87,6 +94,7 @@
   <input id="sig" type="text" autocomplete="name" placeholder="Type your full name">
   <p class="cancel" id="cancelNote"><strong>You, the buyer, may cancel this transaction at any time prior to midnight of the third business day after the date of this transaction. See the notice of cancellation form for an explanation of this right.</strong></p>
   <label class="agree"><input id="agree" type="checkbox"> <span>I approve what is shown and its price, and agree to the <a href="/sale-terms" target="_blank" rel="noopener">Terms of Sale</a>. I agree to sign and receive this agreement and its notices electronically, and typing my name counts as my signature.</span></label>
+  <label class="agree" id="textsRow" hidden><input id="texts" type="checkbox"> <span><span id="textsWords"></span> <span id="textsPhone"></span> (optional)</span></label>
   <div id="dlgErr" class="err"></div>
   <button id="ok" disabled>Approve</button>
   <button class="ghost" id="cancel">Cancel</button>
@@ -112,6 +120,8 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
 function thumb(u, alt) { const a = el('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener'; const i = el('img', 'thumb'); i.src = u; i.alt = alt; i.loading = 'lazy'; a.append(i); return a; }
 function sum(k, v, cls) { const r = el('div', 'sum' + (cls ? ' ' + cls : '')); r.append(el('span', '', k), el('span', '', v)); return r; }
 let quote, picking = -1;
+// Control from anywhere (optional cloud plan): ticked unless the customer unticks it.
+let cloudOn = true, cloudReady = false;
 
 /** Paints the page in the company colors (primary, secondary, accent). */
 function brand(b) {
@@ -305,6 +315,7 @@ function render(q) {
   } else if (isList() && open) {
     app.append(el('p', 'msg', 'Tick at least one option to approve.'));
   }
+  if (q.cloudPlan) app.append(cloudBox(q, open));
   const shown = (q.addons || []).map((a, i) => [a, i]).filter(([, i]) => open || ticked.has(i));
   if (shown.length) {
     const box = el('section', 'addons');
@@ -346,6 +357,35 @@ function render(q) {
   });
 }
 
+/**
+ * The optional cloud plan, pre-ticked. $0 today: the first year is free, then
+ * $19 a year to the card they pay with. Unticking removes it; nothing else changes.
+ */
+function cloudBox(q, open) {
+  if (!cloudReady || !open) { cloudOn = q.cloudPlan.chosen !== false; cloudReady = true; }
+  const box = el('section', 'cloud');
+  const details = () => { const a = el('a', '', 'Details'); a.href = q.cloudPlan.detailsUrl; a.target = '_blank'; a.rel = 'noopener'; return a; };
+  if (!open) {
+    if (cloudOn) {
+      box.append(el('span', 'tick', '✓'), el('span', 'head', 'Control from anywhere + Alexa & Google — first year free'));
+      const s = el('span', 'small', 'Then $19/year to the card you pay with. Optional. Cancel any time. '); s.append(details()); box.append(s);
+    } else {
+      const s = el('span', 'small', 'Control from anywhere: not included. Your lights work fully at home. You can add it later from the Your Company app. ');
+      s.append(details()); box.append(s);
+    }
+    return box;
+  }
+  const lab = el('label'), cb = el('input'), what = el('span');
+  cb.type = 'checkbox'; cb.checked = cloudOn; cb.id = 'cloudPlan';
+  cb.onchange = () => { cloudOn = cb.checked; };
+  what.append(el('span', 'head', 'Control from anywhere + Alexa & Google — first year free'));
+  const s = el('span', 'small', 'Then $19/year to this card. Optional — uncheck to remove. Cancel any time. ');
+  s.append(details());
+  what.append(s);
+  lab.append(cb, what); box.append(lab);
+  return box;
+}
+
 /** FTC Cooling-Off Rule notice (16 CFR 429.1), filled in for this sale. */
 function notice(q) {
   // The form the law requires with the buyer's copy, folded away.
@@ -373,11 +413,16 @@ function openDialog(i) {
   const t = totals(o, true);
   const names = [...ticked].map((i) => quote.addons[i].name);
   $('#dlgAmt').textContent = (names.length ? 'With ' + names.join(', ') + ' · ' : '') + money(t.total)
-    + (hasDeposit() ? ' · ' + money(t.deposit) + ' deposit' : '');
+    + (hasDeposit() ? ' · ' + money(t.deposit) + ' deposit' : '')
+    + (quote.cloudPlan ? (cloudOn ? ' · Control from anywhere: first year free, then $19/year (optional)' : ' · Control from anywhere: not included') : '');
   // The right to cancel goes with sales made in person at the home.
   $('#cancelNote').hidden = quote.homeSale === false;
   $('#sig').value = quote.customerName || '';
   $('#agree').checked = false; $('#dlgErr').textContent = ''; check();
+  // Optional, unchecked: the same text opt-in as the website form.
+  const to = quote.textOffer;
+  $('#textsRow').hidden = !to; $('#texts').checked = false;
+  if (to) { $('#textsWords').textContent = to.words; $('#textsPhone').textContent = 'Number: ' + to.phone + '.'; }
   $('#dlg').showModal();
 }
 function check() { $('#ok').disabled = !($('#agree').checked && $('#sig').value.trim().length >= 2); }
@@ -388,8 +433,8 @@ $('#ok').onclick = async () => {
   try {
     const r = await fetch('/api/quote', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(isList()
-        ? { ...key, keep: [...keep], name: $('#sig').value.trim() }
-        : { ...key, option: picking, addons: [...ticked], name: $('#sig').value.trim() }) });
+        ? { ...key, keep: [...keep], name: $('#sig').value.trim(), cloudPlan: cloudOn, texts: $('#texts').checked }
+        : { ...key, option: picking, addons: [...ticked], name: $('#sig').value.trim(), cloudPlan: cloudOn, texts: $('#texts').checked }) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || 'Something went wrong.');
     $('#dlg').close(); render(j); scrollTo(0, 0);

@@ -192,6 +192,32 @@ export function makeAssistant({ db, HttpsError, FieldValue, mcp, claude, bucket 
       ].filter(Boolean);
       return `Update ${who}: ${parts.join(', ') || 'no changes'}`;
     }
+    if (['edit_shift', 'add_break', 'remove_shift'].includes(name)) {
+      let who = 'a shift', at = '';
+      const sid = str(a.shift_id, 200);
+      if (/^[A-Za-z0-9_-]{1,200}$/.test(sid)) {
+        const sh = (await db.doc(`orgs/${me.org}/sessions/${sid}`).get()).data();
+        if (sh) {
+          who = (await db.doc(`orgs/${me.org}/members/${sh.repId}`).get()).get('name') || 'Former teammate';
+          at = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(sh.start.toDate());
+        }
+      }
+      const shift = `${who}'s shift${at ? ` from ${at}` : ''}`;
+      if (name === 'remove_shift') return `Remove ${shift} from the timesheet`;
+      if (name === 'add_break') return `Take a ${Number(a.minutes) || 0} min unpaid break out of ${shift}, starting ${str(a.start, 20)}`;
+      return `Change ${shift}: ${[a.clock_in && `clock in ${str(a.clock_in, 20)}`, a.clock_out && `clock out ${str(a.clock_out, 20)}`].filter(Boolean).join(', ') || 'no changes'}`;
+    }
+    if (name === 'add_shift') {
+      return `Add a shift for ${str(a.person, 60)}: ${str(a.clock_in, 20)} to ${str(a.clock_out, 20)}${a.job ? ` on ${str(a.job, 60)}` : ''}`;
+    }
+    if (name === 'set_customer_stage') {
+      let who = str(a.customer_id, 64);
+      if (ID.test(who)) {
+        const c = (await db.doc(`orgs/${me.org}/customers/${who}`).get()).data();
+        if (c) who = [c.first, c.last].filter(Boolean).join(' ') || c.address || who;
+      }
+      return `${[a.stage && `Move ${who} to ${a.stage}`, typeof a.archived === 'boolean' && `${a.archived ? 'Archive' : 'Un-archive'} ${a.stage ? 'them' : who}`].filter(Boolean).join(' and ') || `No change for ${who}`}`;
+    }
     return name;
   }
 

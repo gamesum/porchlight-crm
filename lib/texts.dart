@@ -39,14 +39,38 @@ String textBody(TextKind k, {required String customer, DateTime? at}) {
   final rep = _first(team.me?.name ?? '').isEmpty ? 'your rep' : _first(team.me!.name);
   final company = team.orgName ?? 'Your Company';
   if (k == TextKind.confirm) {
-    final when = at == null ? '' : ' on ${DateFormat('EEE, MMM d').format(at)} at ${DateFormat('h:mm a').format(at)}';
+    final when = at == null ? '' : ' on ${DateFormat('EEE, MMM d').format(at)} ${arrivalWindow(at)}';
     return 'Hi $first, this is $rep with $company. '
         "You're all set for your free quote$when. "
         "We'll text when we're on the way.";
   }
-  final time = at == null ? '' : ' ${DateFormat('h:mm a').format(at)}';
   return "Hi $first, it's $rep with $company. "
-      "I'm on my way for your$time appointment and will be there shortly. See you soon!";
+      "I'm on my way for your appointment and will be there shortly. See you soon!";
+}
+
+/// What a customer is told about when we arrive: a half-hour window, never a
+/// time to the minute. 2:10 PM -> "between 2 and 2:30 PM". Same as fmtWindow
+/// in functions/index.js.
+String arrivalWindow(DateTime at) {
+  final a = DateTime(at.year, at.month, at.day, at.hour, at.minute < 30 ? 0 : 30);
+  final b = a.add(const Duration(minutes: 30));
+  String t(DateTime x) => DateFormat(x.minute == 0 ? 'h a' : 'h:mm a').format(x);
+  final ta = t(a), tb = t(b);
+  final pa = ta.split(' ').last, pb = tb.split(' ').last;
+  return pa == pb ? 'between ${ta.split(' ').first} and $tb' : 'between $ta and $tb';
+}
+
+/// How far out the crew is, as a range. Same as etaRange in functions/index.js.
+String etaRange(int m) {
+  if (m < 55) {
+    final r = (m / 5).round() * 5;
+    final lo = r < 10 ? 10 : r;
+    final hi = lo + (lo < 30 ? 10 : 15);
+    return hi >= 60 ? '$lo minutes to an hour' : '$lo to $hi minutes';
+  }
+  if (m < 90) return 'about an hour';
+  if (m < 120) return 'about an hour and a half';
+  return 'about ${(m / 60).round()} hours';
 }
 
 class Texts {

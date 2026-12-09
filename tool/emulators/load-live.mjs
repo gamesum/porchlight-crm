@@ -74,6 +74,10 @@ if (inBatch) await batch.commit();
 // A sign-in for each person, with their real uid so their jobs and hours line up.
 const { people } = JSON.parse(readFileSync(resolve(dir, 'people.json'), 'utf8'));
 const used = new Set();
+// The local sign-ins start past the "we updated our terms" screen: whatever
+// version the app asks for today (lib/legal.dart) is marked as agreed here,
+// in the emulator only.
+const terms = /const termsVersion = '([^']+)'/.exec(readFileSync(resolve(here, '../../lib/legal.dart'), 'utf8'))?.[1];
 console.log(`\rLoaded ${n} documents into the emulators. Sign in as one of (password: PASSWORD in tool/emulators/password.mjs):`);
 for (const p of people.filter((x) => x.active).sort((a, b) => a.name.localeCompare(b.name))) {
   let slug = (p.name || p.uid).toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, '') || p.uid.slice(0, 6).toLowerCase();
@@ -81,6 +85,7 @@ for (const p of people.filter((x) => x.active).sort((a, b) => a.name.localeCompa
   used.add(slug);
   const email = `${slug}@porchlight.test`;
   await auth.createUser({ uid: p.uid, email, password: PASSWORD, emailVerified: true, displayName: p.name });
+  if (terms) await db.doc(`users/${p.uid}`).set({ termsVersion: terms }, { merge: true });
   console.log(`  ${email.padEnd(34)} ${p.role}`);
 }
 process.exit(0);

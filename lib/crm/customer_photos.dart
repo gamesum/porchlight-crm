@@ -16,9 +16,14 @@ import 'jobs.dart';
 /// { url, path, note, by, byName, at }. The file is in Storage at [path].
 class CustomerPhoto {
   final String id, url, path, note, by, byName;
+
+  /// Set when it was taken on a job: which job, and before, during or after.
+  final String jobId, stage;
   final DateTime? at;
   CustomerPhoto.fromJson(this.id, Map<String, dynamic> j)
       : url = j['url'] as String? ?? '',
+        jobId = j['jobId'] as String? ?? '',
+        stage = j['stage'] as String? ?? '',
         path = j['path'] as String? ?? '',
         note = j['note'] as String? ?? '',
         by = j['by'] as String? ?? '',
@@ -34,8 +39,11 @@ CollectionReference<Map<String, dynamic>> _col(String cid) =>
 /// Installers reach it from their job (they can't open customer pages), to
 /// plan the install and add their own pictures.
 class CustomerPhotosSection extends StatefulWidget {
-  const CustomerPhotosSection({super.key, required this.customerId});
+  const CustomerPhotosSection({super.key, required this.customerId, this.jobId});
   final String customerId;
+
+  /// On a job: every photo added is filed on it as before, during or after.
+  final String? jobId;
   @override
   State<CustomerPhotosSection> createState() => _CustomerPhotosSectionState();
 }
@@ -45,8 +53,27 @@ class _CustomerPhotosSectionState extends State<CustomerPhotosSection> {
       _col(widget.customerId).orderBy('at', descending: true).snapshots();
   int uploading = 0;
 
-  Future<void> _add() async {
+  Future<void> _add([String? stage]) async {
     final m = ScaffoldMessenger.of(context);
+    if (widget.jobId != null && stage == null) {
+      stage = await showModalBottomSheet<String>(
+        context: context,
+        builder: (ctx) => SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text('When were these taken?', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+              ),
+            ),
+            for (final s in photoStages)
+              ListTile(leading: Icon(s.$3), title: Text(s.$2), subtitle: Text(s.$4), onTap: () => Navigator.pop(ctx, s.$1)),
+          ]),
+        ),
+      );
+      if (stage == null || !mounted) return;
+    }
     final src = await showModalBottomSheet<ImageSource>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -77,7 +104,11 @@ class _CustomerPhotosSectionState extends State<CustomerPhotosSection> {
       return snack(m, src == ImageSource.camera ? 'Could not open the camera.' : 'Could not open your photos.');
     }
     if (files.isEmpty || !mounted) return;
-    final note = await _askNote(context, files.length == 1 ? 'Note for this photo' : 'Note for these ${files.length} photos');
+    // On a job nobody is stopped for a note: the stage says what it is, and
+    // a note can be added from the photo afterwards.
+    final note = stage != null
+        ? ''
+        : await _askNote(context, files.length == 1 ? 'Note for this photo' : 'Note for these ${files.length} photos');
     if (note == null) return;
     setState(() => uploading += files.length);
     var failed = 0;
@@ -91,6 +122,7 @@ class _CustomerPhotosSectionState extends State<CustomerPhotosSection> {
         await _col(widget.customerId).add({
           'url': await ref.getDownloadURL(), 'path': path, 'note': note,
           'by': Auth.instance.user?.uid ?? '', 'byName': team.me?.name ?? '', 'at': FieldValue.serverTimestamp(),
+          if (stage != null) ...{'jobId': widget.jobId, 'stage': stage},
         });
       } catch (e) {
         debugPrint('Porchlight: customer photo upload failed $e');
@@ -153,6 +185,16 @@ class _CustomerPhotosSectionState extends State<CustomerPhotosSection> {
             // Small decode size: a grid of full photos is what makes scrolling stutter.
             Image.network(p.url, fit: BoxFit.cover, cacheWidth: 360,
                 errorBuilder: (_, __, ___) => Container(color: C.field, child: const Icon(Icons.broken_image_outlined))),
+            if (p.stage.isNotEmpty)
+              Positioned(
+                left: 4, top: 4,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(color: const Color(0xD91F2733), borderRadius: BorderRadius.circular(6)),
+                  child: Text(photoStages.firstWhere((s) => s.$1 == p.stage, orElse: () => photoStages[1]).$2.split(' ').first,
+                      style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700)),
+                ),
+              ),
             if (p.note.isNotEmpty)
               Positioned(
                 left: 0, right: 0, bottom: 0,
@@ -168,6 +210,13 @@ class _CustomerPhotosSectionState extends State<CustomerPhotosSection> {
         ),
       );
 }
+
+/// The stages of a job's photos: id, label, icon, what to shoot.
+const photoStages = <(String, String, IconData, String)>[
+  ('before', 'Before the install', Icons.photo_camera_back_outlined, 'Every side you will work on, plus any damage that is already there'),
+  ('during', 'During', Icons.construction_outlined, 'Wiring, the box, anything worth remembering'),
+  ('after', 'After the install', Icons.auto_awesome_outlined, 'Every side of the finished work'),
+];
 
 Future<String?> _askNote(BuildContext context, String title, {String initial = ''}) {
   final c = TextEditingController(text: initial);
@@ -325,10 +374,14 @@ Future<void> _photosSheet(BuildContext context, Job job) async {
         Text('${job.customerName}: photos', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
         if (job.address.isNotEmpty) Text(job.address, style: const TextStyle(color: C.ink2)),
         const SizedBox(height: 4),
-        const Text('Plan the install from these. Add your own: the roofline, power, where the controller goes.',
-            style: TextStyle(color: C.ink2, fontSize: 13)),
+        Text(
+            job.isTakedown
+                ? 'Add your own as you go.'
+                : 'Before and after photos are needed on every install: they show the work and protect us if a homeowner '
+                    'says something was damaged. Shoot every side you work on.',
+            style: const TextStyle(color: C.ink2, fontSize: 13, height: 1.3)),
         const SizedBox(height: 10),
-        CustomerPhotosSection(customerId: job.customerId),
+        CustomerPhotosSection(customerId: job.customerId, jobId: job.id),
       ]),
     ),
   );

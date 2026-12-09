@@ -58,7 +58,7 @@ String fmtTime(DateTime d) => DateFormat('h:mm a').format(d);
 void snack(ScaffoldMessengerState m, String msg, {String? action, VoidCallback? onAction}) {
   m
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(
+    ..showSnackBar(SnackBar(showCloseIcon: true, 
       content: Text(msg),
       duration: Duration(seconds: action != null ? 5 : 2),
       // A snackbar with a button otherwise stays until tapped and covers the

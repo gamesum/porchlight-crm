@@ -12,8 +12,8 @@ let env;
 before(async () => {
   env = await initializeTestEnvironment({
     projectId: 'demo-porchlight',
-    firestore: { rules: readFileSync('../firestore.rules', 'utf8'), host: '127.0.0.1', port: 8080 },
-    storage: { rules: readFileSync('../storage.rules', 'utf8'), host: '127.0.0.1', port: 9199 },
+    firestore: { rules: readFileSync('../firestore.rules', 'utf8'), host: (process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080').split(':')[0], port: Number((process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080').split(':')[1]) },
+    storage: { rules: readFileSync('../storage.rules', 'utf8'), host: (process.env.FIREBASE_STORAGE_EMULATOR_HOST || '127.0.0.1:9199').split(':')[0], port: Number((process.env.FIREBASE_STORAGE_EMULATOR_HOST || '127.0.0.1:9199').split(':')[1]) },
   });
   await env.withSecurityRulesDisabled(async (ctx) => {
     const f = ctx.firestore();

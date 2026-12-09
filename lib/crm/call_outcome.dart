@@ -80,7 +80,7 @@ Future<void> dismissFollowUp(BuildContext context, Customer c) async {
   await crm.log(c.id, ActKind.note, 'Dismissed: ${step.isEmpty ? 'follow up' : step} (no follow-up)');
   m
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(
+    ..showSnackBar(SnackBar(persist: false, showCloseIcon: true, 
       content: Text('Dismissed. No follow-up for ${c.name}.'),
       action: SnackBarAction(
         label: 'Undo',

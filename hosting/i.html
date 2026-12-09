@@ -320,6 +320,16 @@ function render(i) {
         opt('Card', fee > 0 ? money(amt + fee) + ' with ' + i.cardFeePct + '% card fee' : money(amt) + ' · monthly payments available', 'card'),
       );
       box.append(opts, err);
+      // Control from anywhere, chosen on their quote: the card pays for it after the free year.
+      if (i.cloudPlan) {
+        const cp = el('p', 'fine');
+        cp.style.color = 'inherit';
+        cp.append(el('span', '', 'Paying by card also starts Control from anywhere, which you kept on your quote: free until '
+          + new Date(i.cloudPlan.freeUntil).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+          + ', then $19/year to that card. Optional. Cancel any time. Paying by bank? It can be added later with a card from the Your Company app. '));
+        const d = el('a', '', 'Details'); d.href = i.cloudPlan.detailsUrl; d.target = '_blank'; d.rel = 'noopener'; cp.append(d);
+        box.append(cp);
+      }
       box.append(otherWays(amt));
       if (i.fullAmount > due) {
         const sw = el('button', 'link', full ? 'Pay just the deposit (' + money(due) + ')' : 'Or pay the whole job now (' + money(i.fullAmount) + '), so there is no second bill');

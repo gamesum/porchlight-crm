@@ -64,7 +64,10 @@ const oow = (uid, extra = {}) => onOurWay.run({ auth: { uid, token: {} }, data: 
 await db.doc(`orgs/${org}/members/inst2`).set({ name: 'Ina', role: 'installer', active: true });
 await assert.rejects(oow('inst2'), /not on that job/);
 await assert.rejects(oow('inst', { minutes: 0 }), /how far out/);
-await assert.rejects(oow('inst'), /no phone number|have not agreed to texts/);
+// No text opt-in: emailed instead, as a range, with no exact time.
+assert.equal((await oow('inst')).via, 'email');
+const mailed = (await db.collection(`orgs/${org}/customers/c1/activity`).get()).docs.map((d) => d.get('text') || '').join(' ');
+assert.match(mailed, /on the way/i, 'the on-our-way email is logged');
 
 // By hand: sends again, logged on the timeline; installers cannot.
 const call = (uid) => installNotice.run({ auth: { uid, token: {} }, data: { org, jobId: 'j1' } });
@@ -79,5 +82,8 @@ assert.deepEqual((await sendInstallBooked(org, 'j3', job)).sent, []);
 await db.doc(`orgs/${org}/customers/c2`).set({ first: 'Zed', stage: 'sold' });
 await db.doc(`orgs/${org}/jobs/j4`).set({ ...job, customerId: 'c2' });
 await assert.rejects(installNotice.run({ auth: { uid: 'boss', token: {} }, data: { org, jobId: 'j4' } }), /no email and have not agreed to texts/);
+// On our way with no phone and no email: a clear message.
+await db.doc(`orgs/${org}/jobs/w2`).set({ ...job, customerId: 'c2', crew: ['inst'] });
+await assert.rejects(onOurWay.run({ auth: { uid: 'inst', token: {} }, data: { org, jobId: 'w2', minutes: 20 } }), /no phone number or email/);
 console.log('smoke-installbooked: all good');
 process.exit(0);

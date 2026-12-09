@@ -4,6 +4,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'addons_screen.dart';
+import '../feedback.dart';
 import '../password_check.dart';
 import '../account.dart';
 import '../crm/connections_screen.dart';
@@ -146,6 +147,8 @@ class AccountScreen extends StatelessWidget {
                   _tile(Icons.extension_outlined, 'Add-ons',
                       'Paid sections for your company',
                       () => _push(context, const AddonsScreen())),
+                  _tile(Icons.feedback_outlined, 'Send feedback', 'Ideas and problems, straight to the Porchlight team',
+                      () => showFeedback(context, page: 'account')),
                   if (navPrefs.canCustomize)
                     _tile(Icons.view_week_outlined, 'Bottom tabs', 'Pick and order the tabs along the bottom of the app',
                         () => showNavCustomize(context)),

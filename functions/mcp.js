@@ -463,6 +463,150 @@ export function makeMcp({ db, keyHash = (k) => createHash('sha256').update(k).di
       },
     },
     {
+      name: 'edit_shift',
+      title: 'Change a shift\'s clock-in or clock-out',
+      description: 'Managers only. Corrects the times on one shift (a forgotten clock-out, a wrong clock-in). Get the shift id from get_timesheets. '
+        + 'Times are local: "YYYY-MM-DD HH:MM", or just "HH:MM" for the shift\'s own day. A clock-out cannot be in the future. The shift then shows the manager who approved it.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          shift_id: { type: 'string', description: 'id from get_timesheets' },
+          clock_in: { type: 'string', description: 'New clock-in, if it changes.' },
+          clock_out: { type: 'string', description: 'New clock-out, if it changes (also closes a shift still on the clock).' },
+        },
+        required: ['shift_id'],
+      },
+      annotations: WRITE,
+      run: async (me, a) => {
+        const { ref, s, who } = await findShift(me, a.shift_id);
+        const day = localDay(ms(s.start));
+        const start = a.clock_in ? atLocal(a.clock_in, day) : ms(s.start);
+        const end = a.clock_out ? atLocal(a.clock_out, day, start) : (s.end ? ms(s.end) : null);
+        if (!a.clock_in && !a.clock_out) throw new ToolError('Say the new clock-in or clock-out.');
+        checkShift(start, end);
+        await ref.update({ start: Timestamp.fromMillis(start), end: end == null ? null : Timestamp.fromMillis(end), editedBy: me.uid, editedAt: FieldValue.serverTimestamp() });
+        return { done: true, person: who, clockIn: when(start), clockOut: end == null ? 'still on the clock' : when(end), hours: end == null ? null : +((end - start) / 3600000).toFixed(2) };
+      },
+    },
+    {
+      name: 'add_break',
+      title: 'Add an unpaid break to a shift',
+      description: 'Managers only. Takes a break out of a finished shift by splitting it: the shift ends when the break starts, and a second shift starts when it ends. '
+        + 'Give the shift id (get_timesheets), when the break started ("HH:MM" on the shift\'s day, or "YYYY-MM-DD HH:MM") and how many minutes it lasted. A shift still on the clock: clock it out first (edit_shift).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          shift_id: { type: 'string' },
+          start: { type: 'string', description: 'When the break started.' },
+          minutes: { type: 'number', description: 'How long, 1 to 240.' },
+        },
+        required: ['shift_id', 'start', 'minutes'],
+      },
+      annotations: WRITE,
+      run: async (me, a) => {
+        const { ref, s, who } = await findShift(me, a.shift_id);
+        if (!s.end) throw new ToolError('That shift is still on the clock. Clock it out first (edit_shift), then add the break.');
+        const mins = Math.round(Number(a.minutes));
+        if (!(mins >= 1 && mins <= 240)) throw new ToolError('A break is 1 to 240 minutes.');
+        const start = ms(s.start), end = ms(s.end);
+        const b0 = atLocal(a.start, localDay(start), start), b1 = b0 + mins * 60000;
+        if (!(b0 > start && b1 < end)) throw new ToolError(`The break has to fall inside the shift (${when(start)} to ${when(end)}).`);
+        const nref = col(me.org, 'sessions').doc(`${s.repId}_${b1}`);
+        await db.runTransaction(async (tx) => {
+          if ((await tx.get(nref)).exists) throw new ToolError('There is already a shift starting then.');
+          tx.update(ref, { end: Timestamp.fromMillis(b0), editedBy: me.uid, editedAt: FieldValue.serverTimestamp() });
+          tx.set(nref, {
+            repId: s.repId, start: Timestamp.fromMillis(b1), end: Timestamp.fromMillis(end), doors: 0,
+            ...(s.jobId ? { jobId: s.jobId, jobName: s.jobName || '' } : {}),
+            editedBy: me.uid, editedAt: FieldValue.serverTimestamp(),
+          });
+        });
+        return { done: true, person: who, before: `${when(start)} to ${when(b0)}`, break: `${mins} min`, after: `${when(b1)} to ${when(end)}`, paidHours: +((end - start - mins * 60000) / 3600000).toFixed(2) };
+      },
+    },
+    {
+      name: 'add_shift',
+      title: 'Add a missed shift',
+      description: 'Managers only. Adds a finished shift for a teammate who forgot to clock in. Local times "YYYY-MM-DD HH:MM" (clock_out may be just "HH:MM" on the same day). Optional install (customer name or job id) the hours go to.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          person: { type: 'string', description: 'Teammate name' },
+          clock_in: { type: 'string' },
+          clock_out: { type: 'string' },
+          job: { type: 'string', description: 'Optional: the install these hours were on.' },
+        },
+        required: ['person', 'clock_in', 'clock_out'],
+      },
+      annotations: WRITE,
+      run: async (me, a) => {
+        if (!me.manages) throw new ToolError('Only managers change timesheets.');
+        const m = await findMember(me, a.person);
+        if (!/^\d{4}-\d{2}-\d{2}/.test(str(a.clock_in, 20))) throw new ToolError('clock_in needs the date: "YYYY-MM-DD HH:MM".');
+        const start = atLocal(a.clock_in, '');
+        const end = atLocal(a.clock_out, localDay(start), start);
+        checkShift(start, end);
+        if (end == null) throw new ToolError('Give the clock-out too.');
+        const job = a.job ? await findJob(me, a.job) : null;
+        const ref = col(me.org, 'sessions').doc(`${m.uid}_${start}`);
+        await db.runTransaction(async (tx) => {
+          if ((await tx.get(ref)).exists) throw new ToolError('They already have a shift starting then.');
+          tx.set(ref, {
+            repId: m.uid, start: Timestamp.fromMillis(start), end: Timestamp.fromMillis(end), doors: 0,
+            ...(job ? { jobId: job.id, jobName: str(job.customerName || job.address, 160) } : {}),
+            editedBy: me.uid, editedAt: FieldValue.serverTimestamp(),
+          });
+        });
+        return { done: true, person: m.name, clockIn: when(start), clockOut: when(end), hours: +((end - start) / 3600000).toFixed(2), job: job?.customerName || '' };
+      },
+    },
+    {
+      name: 'remove_shift',
+      title: 'Remove a shift',
+      description: 'Managers only. Deletes one shift from a timesheet (a duplicate, or a clock-in made by mistake). Shift id from get_timesheets.',
+      inputSchema: { type: 'object', properties: { shift_id: { type: 'string' } }, required: ['shift_id'] },
+      annotations: WRITE,
+      run: async (me, a) => {
+        const { ref, s, who } = await findShift(me, a.shift_id);
+        await ref.delete();
+        return { done: true, person: who, removed: `${when(ms(s.start))} to ${s.end ? when(ms(s.end)) : 'still on the clock'}` };
+      },
+    },
+    {
+      name: 'set_customer_stage',
+      title: 'Move a customer to a stage, archive or bring back',
+      description: 'Moves a customer on the pipeline (lead, contacted, appointment, quoted, sold, installed, lost, backburner) and/or archives or un-archives them. '
+        + 'Find them with search_customers. Logged on their timeline.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          customer_id: { type: 'string' },
+          stage: { type: 'string', enum: Object.keys(STAGE_LABEL) },
+          archived: { type: 'boolean' },
+        },
+        required: ['customer_id'],
+      },
+      annotations: WRITE,
+      run: async (me, a) => {
+        const cid = str(a.customer_id, 64);
+        if (!ID.test(cid)) throw new ToolError('Give a customer id (search_customers finds it).');
+        const ref = col(me.org, 'customers').doc(cid);
+        const c = (await ref.get()).data();
+        if (!c || !(me.sells || c.ownerId === me.uid || c.assignedTo === me.uid)) throw new ToolError('No customer with that id that you can change.');
+        const u = {};
+        if (a.stage) {
+          if (!STAGE_LABEL[a.stage]) throw new ToolError('Unknown stage.');
+          if (a.stage !== c.stage) Object.assign(u, { stage: a.stage, stageAt: FieldValue.serverTimestamp() });
+        }
+        if (typeof a.archived === 'boolean' && a.archived !== (c.archived === true)) u.archived = a.archived;
+        if (!Object.keys(u).length) return { done: true, customer: nameOf(c), changed: 'nothing (already that way)' };
+        await ref.update({ ...u, updatedBy: me.uid, updatedAt: FieldValue.serverTimestamp() });
+        if (u.stage) await logAct(me, cid, 'stage', `${STAGE_LABEL[c.stage] || c.stage} → ${STAGE_LABEL[u.stage]} (via Claude)`);
+        if ('archived' in u) await logAct(me, cid, 'note', `${u.archived ? 'Archived' : 'Brought back from the archive'} (via Claude)`);
+        return { done: true, customer: nameOf(c), stage: STAGE_LABEL[u.stage || c.stage], archived: 'archived' in u ? u.archived : c.archived === true };
+      },
+    },
+    {
       name: 'update_customer',
       title: 'Update a customer',
       description: 'Changes the details on a customer: name, phone, email, street address, city/state/zip, or adds a line to their notes. '
@@ -659,6 +803,44 @@ export function makeMcp({ db, keyHash = (k) => createHash('sha256').update(k).di
   }
 
 
+
+  /** A shift by id, for a manager to change. */
+  async function findShift(me, id) {
+    if (!me.manages) throw new ToolError('Only managers change timesheets.');
+    const sid = str(id, 200);
+    if (!/^[A-Za-z0-9_-]{1,200}$/.test(sid)) throw new ToolError('Give the shift id from get_timesheets.');
+    const ref = col(me.org, 'sessions').doc(sid);
+    const s = (await ref.get()).data();
+    if (!s) throw new ToolError('No shift with that id. get_timesheets lists them.');
+    const who = (await col(me.org, 'members').doc(s.repId).get()).get('name') || 'Former teammate';
+    return { ref, s, who };
+  }
+
+  /**
+   * "YYYY-MM-DD HH:MM" or "HH:MM" (on [day]) in local time, with optional am/pm.
+   * [after]: a bare "HH:MM" earlier than this goes to the next day (a shift past midnight, under 16 hours).
+   */
+  function atLocal(w, day, after = 0) {
+    const m = /^(?:(\d{4}-\d{2}-\d{2})[ T])?(\d{1,2}):(\d{2})\s*(am|pm)?$/i.exec(str(w, 30));
+    if (!m || (!m[1] && !isDay(day))) throw new ToolError(`"${str(w, 30)}" is not a time. Use "YYYY-MM-DD HH:MM" or "HH:MM".`);
+    let h = Number(m[2]);
+    const min = Number(m[3]);
+    if (m[4]) { const pm = m[4].toLowerCase() === 'pm'; if (h < 1 || h > 12) throw new ToolError('Hours are 1 to 12 with am/pm.'); h = (h % 12) + (pm ? 12 : 0); }
+    if (h > 23 || min > 59) throw new ToolError(`"${str(w, 30)}" is not a time.`);
+    let t = dayStart(m[1] || day, TZ).getTime() + (h * 60 + min) * 60000;
+    // Past midnight only for a real overnight shift (under 16 hours), so a
+    // typo like 7:00 for 17:00 is refused instead of becoming 23 hours.
+    if (!m[1] && after && t < after && t + DAY - after <= 16 * 3600000) t += DAY;
+    return t;
+  }
+
+  /** The same checks the rules make: ends after it starts, not in the future, at most 24 hours. */
+  function checkShift(start, end) {
+    if (end == null) return;
+    if (end <= start) throw new ToolError('The clock-out has to be after the clock-in.');
+    if (end > Date.now() + 60000) throw new ToolError('The clock-out cannot be in the future.');
+    if (end - start > DAY) throw new ToolError('That is over 24 hours. Check the dates.');
+  }
 
   /** A line on a customer's timeline. */
   async function logAct(me, customerId, kind, text) {

@@ -172,7 +172,7 @@ class Notify extends ChangeNotifier {
     if (n == null) return;
     messengerKey.currentState
       ?..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
+      ..showSnackBar(SnackBar(persist: false, showCloseIcon: true, 
         content: Text([n.title, n.body].whereType<String>().where((s) => s.isNotEmpty).join('\n')),
         duration: const Duration(seconds: 6),
         action: m.data.isEmpty ? null : SnackBarAction(label: 'View', onPressed: () => _open(m.data)),
